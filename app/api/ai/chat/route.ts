@@ -11,6 +11,7 @@ import { encodeEvent, toolLabel, summariseResult, sanitiseAsk, type TuiEvent } f
 import { recordPendingAction } from '@/lib/assistant-approvals'
 import { tidyPunctuation } from '@/lib/tui/text'
 import { listMemories, formatMemories } from '@/lib/ai-memory'
+import { noteForTool, joinTurnNotes } from '@/lib/tui/tool-notes'
 
 // Dashboard surface of the Tui assistant. Same persona and same tool set as
 // the Telegram brain (lib/assistant-agent.ts) — this route just swaps the
@@ -81,6 +82,7 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
     backlog,
     { data: clientRoster },
     memories,
+    { data: earlierLookups },
   ] = await Promise.all([
     supabase.from('events').select('title, event_type, date, start_time').gte('date', todayISO).lte('date', weekFromNow).order('date').order('start_time').limit(7),
     supabase.from('jobs').select('name, status, clients(name)').not('status', 'in', '("delivered","archived")').order('created_at', { ascending: false }).limit(8),
@@ -91,6 +93,9 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
     getContentBacklog(supabase, now).catch(() => null),
     supabase.from('clients').select('id, name').order('name').limit(60),
     listMemories(supabase).catch(() => []),
+    // What the tools found on earlier turns today (lib/tui/tool-notes.ts). Its
+    // own query, so a database without the column yet loses only this block.
+    supabase.from('sms_messages').select('tool_notes, created_at').eq('direction', 'outbound').not('tool_notes', 'is', null).gte('created_at', threadSince()).order('created_at', { ascending: false }).limit(6),
   ])
 
   const clientName = (j: { clients: unknown }) => (j.clients as { name: string } | null)?.name
@@ -124,6 +129,9 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
 
   if ((recentThread ?? []).length > 0)
     lines.push(`Recent thread with Arlo (oldest first, today's conversation): ${(recentThread ?? []).slice().reverse().map(m => `${m.direction === 'inbound' ? 'Arlo' : 'You'}: ${m.body}`).join(' | ')}`)
+
+  if ((earlierLookups ?? []).length > 0)
+    lines.push(`EARLIER LOOKUPS. What your tools returned on your last few turns, oldest first (long text clipped, long lists cut). Reuse these ids and facts for follow-ups instead of searching again. Anything written since then: trust the write's result over these.\n${(earlierLookups ?? []).slice().reverse().map((r: { tool_notes: string; created_at: string }) => `[${new Date(r.created_at).toLocaleTimeString('en-NZ', { timeZone: 'Pacific/Auckland', hour: 'numeric', minute: '2-digit' })}]\n${r.tool_notes}`).join('\n')}`)
 
   return lines.join('\n')
 }
@@ -260,6 +268,15 @@ export async function POST(request: NextRequest) {
       }
 
       let mutated = false
+      // A digest of every tool call this turn, saved with the reply so the
+      // next message can reuse what was found (lib/tui/tool-notes.ts).
+      const turnNotes: string[] = []
+      const saveOutbound = async (body: string) => {
+        const tool_notes = joinTurnNotes(turnNotes)
+        const { error } = await supabase.from('sms_messages').insert({ direction: 'outbound', body, ...(tool_notes ? { tool_notes } : {}) })
+        // Before the migration lands the column is missing; keep the words.
+        if (error && tool_notes) await supabase.from('sms_messages').insert({ direction: 'outbound', body })
+      }
       try {
         const currentMessages: Anthropic.MessageParam[] = [...apiMessages]
         let finalText = ''
@@ -402,9 +419,7 @@ export async function POST(request: NextRequest) {
             // AGENTS.md on the Xero cache) — after() is the one that survives.
             if (persist && finalText.trim()) {
               const body = tidyPunctuation(finalText.trim())
-              after(async () => {
-                await supabase.from('sms_messages').insert({ direction: 'outbound', body })
-              })
+              after(() => saveOutbound(body))
             }
             send({ t: 'done' })
             close()
@@ -451,6 +466,8 @@ export async function POST(request: NextRequest) {
             if (!entry) continue
             const { block, result } = entry
             toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: result })
+            const note = noteForTool(block.name, block.input as Record<string, unknown>, result)
+            if (note) turnNotes.push(note)
 
             const { ok, detail } = summariseResult(result)
 
@@ -470,6 +487,10 @@ export async function POST(request: NextRequest) {
 
             try {
               const parsed = JSON.parse(result)
+              // The invoice as Xero now has it, so Arlo can check it here
+              // instead of opening Xero. Before the confirm card, so the Send
+              // button sits under the invoice it sends.
+              if (parsed.invoice_preview && !parsed.error) send({ t: 'invoice', invoice: parsed.invoice_preview })
               // A destructive call the user has not approved. Surface the
               // fingerprint so the UI can offer a real approve button rather
               // than relying on the model to relay the question faithfully.
@@ -521,9 +542,7 @@ export async function POST(request: NextRequest) {
               // brain knows what was asked if the answer comes in there.
               if (persist) {
                 const asked = tidyPunctuation(`${finalText.trim() ? finalText.trim() + ' ' : ''}${questions.map((q) => (q.options.length ? `${q.question} (${q.options.map((o) => o.label).join(' / ')})` : q.question)).join(' ')}`)
-                after(async () => {
-                  await supabase.from('sms_messages').insert({ direction: 'outbound', body: asked })
-                })
+                after(() => saveOutbound(asked))
               }
               if (mutated) send({ t: 'mutated' })
               send({ t: 'done' })

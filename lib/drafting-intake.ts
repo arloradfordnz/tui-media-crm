@@ -197,9 +197,9 @@ export function buildProposalIntake(client: ClientCtx, job: JobCtx | null, other
   })
   q.push({
     key: 'travel',
-    question: `Travel: which places are included in the price, and what's the fee beyond that? (name the places)`,
+    question: `Travel: what's the fee? (standard is $1/km there and back, no free zone; name any places included)`,
     options: opts(
-      { label: 'Within 15 min of Nelson included, $1/km return beyond', detail: 'Standard rate' },
+      { label: '$1/km there and back from Nelson, every job', detail: 'Standard rate' },
       { label: 'Nelson and Richmond included, $1/km return beyond' },
       { label: 'All of Nelson Tasman included', detail: 'No travel fee' },
       { label: 'No travel fee at all' },
@@ -314,9 +314,9 @@ const CLIENT_DETAIL_QUESTIONS: Record<string, (who: string) => IntakeQuestion> =
 
 const TRAVEL_Q: IntakeQuestion = {
   key: 'travel',
-  question: `Travel: which places are included in the price, and what's the fee beyond that? (name the places)`,
+  question: `Travel: what's the fee? (standard is $1/km there and back, no free zone; name any places included)`,
   options: opts(
-    { label: 'Within 15 min of Nelson included, $1/km return beyond', detail: 'Standard rate' },
+    { label: '$1/km there and back from Nelson, every job', detail: 'Standard rate' },
     { label: 'Nelson and Richmond included, $1/km return beyond' },
     { label: 'All of Nelson Tasman included', detail: 'No travel fee' },
     { label: 'No travel fee at all' },

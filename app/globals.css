@@ -3430,6 +3430,56 @@ td.docs-opened-cell { display: none; }
 .tui-ask-sub { font-size: var(--t-xs); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tui-ask-done { display: inline-flex; align-items: center; gap: 4px; font-size: var(--t-xs); color: var(--text-tertiary); flex: none; }
 
+/* ── Tui invoice card ─────────────────────────────────────────
+   A Xero invoice as Xero now has it (components/InvoiceCard.tsx), so a
+   draft can be checked in the thread instead of in Xero. Fixed width so a
+   two-line invoice and a ten-line one sit the same in the column; the
+   bubble column's 85% cap still wins on a phone. */
+.tui-inv {
+  width: 380px;
+  max-width: 100%;
+  padding: 14px 16px 12px;
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tui-inv-head { display: flex; align-items: center; gap: 8px; }
+.tui-inv-icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.tui-inv-number { font-size: var(--t-sm); font-weight: 600; color: var(--text-primary); flex: 1 1 auto; font-variant-numeric: tabular-nums; }
+.tui-inv-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 0; }
+.tui-inv-meta dt { font-size: var(--t-2xs); color: var(--text-tertiary); margin-bottom: 1px; }
+.tui-inv-meta dd { margin: 0; font-size: var(--t-sm); color: var(--text-primary); overflow-wrap: anywhere; }
+.tui-inv-lines { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--bg-border); }
+.tui-inv-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--bg-border);
+}
+.tui-inv-desc { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--t-sm); color: var(--text-primary); line-height: 1.4; }
+.tui-inv-qty { font-size: var(--t-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.tui-inv-amt { flex: none; font-size: var(--t-sm); color: var(--text-primary); font-variant-numeric: tabular-nums; text-align: right; }
+.tui-inv-total, .tui-inv-owing { display: flex; justify-content: space-between; align-items: baseline; }
+.tui-inv-total { font-size: var(--t-sm); font-weight: 600; color: var(--text-primary); margin-top: -4px; }
+.tui-inv-total .tui-inv-amt { font-size: 15px; font-weight: 600; }
+.tui-inv-owing { font-size: var(--t-xs); color: var(--text-secondary); margin-top: -8px; }
+.tui-inv-owing .tui-inv-amt { font-size: var(--t-xs); color: var(--warning); }
+.tui-inv-open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--t-xs);
+  font-weight: 500;
+  color: var(--accent);
+}
+.tui-inv-open:hover { color: var(--accent-hover); }
+
 .ask-sheet { max-width: 520px; max-height: min(88dvh, 720px); overflow-y: auto; }
 .ask-progress { display: flex; gap: 4px; margin-bottom: 14px; }
 .ask-progress-bar { flex: 1; height: 3px; border-radius: var(--r-pill); background: var(--bg-border); transition: background var(--dur-base) ease; }

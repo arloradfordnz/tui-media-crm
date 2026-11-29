@@ -10,6 +10,8 @@
 // Now every turn is a newline-delimited stream of typed events, and the tool
 // calls are shown as receipts: what Tui read, what it wrote, and what failed.
 
+import type { InvoicePreview } from '@/lib/tui/invoice-preview'
+
 export type TuiEvent =
   /** A delta of assistant prose. */
   | { t: 'text'; v: string }
@@ -19,6 +21,8 @@ export type TuiEvent =
   | { t: 'tool_done'; id: string; ok: boolean; detail?: string }
   /** A destructive tool was blocked pending explicit approval. */
   | { t: 'confirm'; fingerprint: string; action: string; tone?: 'go' | 'danger' }
+  /** A Xero invoice as it now stands, drawn as a card (lib/tui/invoice-preview). */
+  | { t: 'invoice'; invoice: InvoicePreview }
   /** An entity was created and is worth a jump-to button. */
   | { t: 'link'; path: string; label: string }
   /** Server data changed; the client should revalidate. */
@@ -148,6 +152,7 @@ const TOOL_VERBS: Record<string, string> = {
   list_recent_emails: 'Reading recent email',
   read_emails: 'Reading email',
   get_content_backlog: 'Checking retainer backlog',
+  work_out_travel: 'Working out travel',
   snooze_flag: 'Snoozing that',
   resolve_flag: 'Marking that resolved',
   web_search: 'Searching the web',
@@ -156,7 +161,7 @@ const TOOL_VERBS: Record<string, string> = {
 // The most identifying free-text argument, if the call has one. A receipt that
 // says `Searching clients — "hamilton"` is worth far more than one that says
 // `search_clients`, and IDs are noise, so only human-meaningful strings qualify.
-const DETAIL_KEYS = ['query', 'name', 'title', 'search', 'status', 'reference']
+const DETAIL_KEYS = ['query', 'name', 'title', 'search', 'status', 'reference', 'destination']
 
 export function toolLabel(name: string, input: Record<string, unknown>): string {
   // A new client and their first job are one call now, so one receipt says both.
@@ -197,6 +202,11 @@ export function summariseResult(raw: string): { ok: boolean; detail?: string } {
   if (obj.status === 'confirmation_required') return { ok: true, detail: 'needs confirmation' }
   if (typeof obj.error === 'string') return { ok: false, detail: obj.error.slice(0, 120) }
   if (obj.success === false) return { ok: false, detail: 'failed' }
+
+  // work_out_travel: the figure is the point of the receipt.
+  if (typeof obj.return_km === 'number' && typeof obj.charge_nzd === 'number') {
+    return { ok: true, detail: `${obj.return_km} km return · $${obj.charge_nzd}` }
+  }
 
   // The list-shaped tools return the rows under some plural key.
   for (const [key, value] of Object.entries(obj)) {

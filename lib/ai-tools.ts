@@ -17,6 +17,8 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { deleteClientAndLeftovers } from '@/lib/client-delete'
 import { sendPortalLogin, sendProposalToClient, sendDocumentToClient } from '@/lib/send-to-client'
 import { normalizeBrand, resolveBrand, brandIdentity } from '@/lib/brand'
+import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
+import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 
 // Shared tool definitions + executor for every AI surface (dashboard chat,
 // SMS assistant). One tool set, one set of side effects — a job marked
@@ -209,6 +211,7 @@ export const CRM_READ_TABLES = [
   'social_links', 'email_templates', 'job_templates', 'template_tasks', 'template_deliverables',
   'files', 'delivery_files', 'activities', 'notifications', 'client_emails', 'email_logs',
   'sms_messages', 'ai_memories', 'assistant_flags', 'business_health_reports',
+  'leads', 'social_posts',
 ]
 // Jobs, events and proposals are left to their own tools, which keep the
 // iCloud calendar, the client portal and the send/accept flow in step. Client
@@ -1038,11 +1041,20 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'update_xero_invoice',
-    description: 'Edit a DRAFT Xero invoice — amount, description, due date, or reference. Only works before the invoice is approved/sent.',
+    description: 'Edit a DRAFT Xero invoice: its lines, due date or reference. Only works before the invoice is approved or sent. To change anything on the lines of an itemised invoice, pass lines with EVERY line as it should end up (unchanged ones included), because lines replaces them all. description and amount are only for a one-line invoice.',
     input_schema: {
       type: 'object' as const,
       properties: {
         invoice_id: { type: 'string', description: 'Xero InvoiceID' },
+        lines: {
+          type: 'array',
+          description: 'Every line the invoice should have after the edit, same shape and rules as on create_xero_invoice. Replaces all current lines.',
+          items: {
+            type: 'object',
+            properties: { description: { type: 'string' }, quantity: { type: 'number' }, unit_amount: { type: 'number' } },
+            required: ['description', 'unit_amount'],
+          },
+        },
         description: { type: 'string', description: 'New line item description. Same bar as on create_xero_invoice: specific and client-facing, not just the job name.' },
         amount: { type: 'number', description: 'New amount excluding GST' },
         due_date: { type: 'string', description: 'New due date YYYY-MM-DD' },
@@ -1077,6 +1089,19 @@ export const TOOLS: Anthropic.Tool[] = [
         unread_only: { type: 'boolean', description: 'If true, only unread emails. Default false.' },
       },
       required: [],
+    },
+  },
+
+  // ── Travel ────────────────────────────────────
+  {
+    name: 'work_out_travel',
+    description: `Driving distance and the travel charge from Arlo's home (${HOME_ADDRESS}) to an address, venue or town, there and back. Returns one-way km and drive time, return km, the charge in NZD at the standard rate, and a ready invoice line (quantity = km, unit_amount = 1). Use it whenever travel needs a figure: Arlo gives an address, a quote or proposal needs travel, an invoice needs a travel line, or a job's location is set and the km is not on the job. Pass the most specific place you have (street address, venue and town, or just the town).`,
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        destination: { type: 'string', description: 'Street address, venue or town, e.g. "12 Queen Street, Richmond", "Trafalgar Centre, Nelson", "Blenheim".' },
+      },
+      required: ['destination'],
     },
   },
 
@@ -1211,9 +1236,15 @@ export async function executeTool(
     if (!opts.approvals?.includes(fingerprint)) {
       // Returned as a normal tool_result so the model reads it and relays the
       // question, rather than throwing and losing the turn.
+      // Sending is the moment Arlo wants to see the invoice, so the Send
+      // button comes with the card of what will go.
+      const preview = name === 'send_xero_invoice'
+        ? await getXeroInvoice(String(input.invoice_id ?? '')).then(toInvoicePreview).catch(() => null)
+        : null
       return JSON.stringify({
         status: 'confirmation_required',
         fingerprint,
+        ...(preview ? { invoice_preview: preview } : {}),
         action: await describeAction(name, input),
         tone: confirmTone(name),
         instruction:
@@ -2215,7 +2246,7 @@ export async function executeTool(
       })
       if (!res.ok) return JSON.stringify({ error: res.error })
       const invoice = res.data
-      return JSON.stringify({ success: true, invoice: { id: invoice.InvoiceID, number: invoice.InvoiceNumber, status: invoice.Status, total: invoice.Total } })
+      return JSON.stringify({ success: true, invoice: { id: invoice.InvoiceID, number: invoice.InvoiceNumber, status: invoice.Status, total: invoice.Total }, invoice_preview: toInvoicePreview(invoice) })
     }
 
     case 'list_xero_invoices': {
@@ -2269,6 +2300,7 @@ export async function executeTool(
           amount_due: invoice.AmountDue,
           payments: (invoice.Payments ?? []).map((p) => ({ payment_id: p.PaymentID, date: p.Date, amount: p.Amount, reference: p.Reference })),
         },
+        invoice_preview: toInvoicePreview(invoice),
       })
     }
 
@@ -2279,14 +2311,27 @@ export async function executeTool(
     }
 
     case 'update_xero_invoice': {
+      const rawLines = Array.isArray(input.lines) ? (input.lines as Array<{ description?: string; quantity?: number; unit_amount?: number }>) : []
+      const lineItems = rawLines
+        .filter((l) => l && l.description && typeof l.unit_amount === 'number' && l.unit_amount >= 0)
+        .map((l) => ({ Description: l.description as string, UnitAmount: l.unit_amount as number, Quantity: l.quantity && l.quantity > 0 ? l.quantity : 1 }))
+      // description/amount rebuild the invoice as ONE line, which on an
+      // itemised invoice would quietly wipe the travel line and the rest.
+      if (lineItems.length === 0 && (input.description !== undefined || input.amount != null)) {
+        const current = await getXeroInvoice(input.invoice_id as string)
+        if ((current?.LineItems?.length ?? 0) > 1) {
+          return JSON.stringify({ error: `That invoice has ${current!.LineItems!.length} lines, and description/amount would replace them all with one. Pass lines with every line as it should end up.`, invoice_preview: toInvoicePreview(current) })
+        }
+      }
       const invoice = await updateXeroInvoice(input.invoice_id as string, {
+        lineItems: lineItems.length ? lineItems : undefined,
         description: input.description as string | undefined,
         amount: input.amount != null ? Number(input.amount) : undefined,
         dueDate: input.due_date as string | undefined,
         reference: input.reference as string | undefined,
       })
       if (!invoice.ok) return JSON.stringify({ error: `${invoice.error} (Only a DRAFT invoice can be edited.)` })
-      return JSON.stringify({ success: true, invoice: { id: invoice.data.InvoiceID, number: invoice.data.InvoiceNumber, status: invoice.data.Status, total: invoice.data.Total } })
+      return JSON.stringify({ success: true, invoice: { id: invoice.data.InvoiceID, number: invoice.data.InvoiceNumber, status: invoice.data.Status, total: invoice.data.Total }, invoice_preview: toInvoicePreview(invoice.data) })
     }
 
     // ── Email ───────────────────────────────
@@ -2306,6 +2351,16 @@ export async function executeTool(
     }
 
     // ── Retainer content backlog ────────────
+    case 'work_out_travel': {
+      const destination = String(input.destination ?? '').trim()
+      if (!destination) return JSON.stringify({ error: 'Give an address, venue or town.' })
+      try {
+        return JSON.stringify(await travelQuote(destination))
+      } catch (err) {
+        return JSON.stringify({ error: `Couldn't work out the distance: ${err instanceof Error ? err.message : String(err)}. Ask Arlo for the km instead of guessing.` })
+      }
+    }
+
     case 'get_content_backlog': {
       const backlog = await getContentBacklog(supabase)
       const filter = (input.client_name as string | undefined)?.toLowerCase().trim()

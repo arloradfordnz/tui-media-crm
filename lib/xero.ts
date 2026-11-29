@@ -1148,6 +1148,10 @@ export type XeroCreatedInvoice = {
   DueDateString?: string
   /** Present on reads; Xero returns it inline on the invoice. */
   Contact?: { ContactID?: string; Name?: string; EmailAddress?: string }
+  /** Returned in full on create, edit and single-invoice reads (the Tui
+   *  invoice card is drawn from these). */
+  Reference?: string
+  LineItems?: { Description?: string; Quantity?: number; UnitAmount?: number; LineAmount?: number; AccountCode?: string }[]
 }
 
 // ─── GST, or the absence of it ───────────────────────────────────────────────
@@ -1381,6 +1385,8 @@ export async function updateXeroInvoice(invoiceId: string, updates: {
   amount?: number
   dueDate?: string
   reference?: string
+  /** Replaces every line. The way to edit an itemised invoice. */
+  lineItems?: { Description: string; Quantity: number; UnitAmount: number }[]
 }): Promise<XeroWriteResult<XeroCreatedInvoice>> {
   const account = await getValidXeroAccount()
   if (!account || !account.account_id) return { ok: false, error: 'Xero is not connected. Reconnect it from Settings.' }
@@ -1398,7 +1404,10 @@ export async function updateXeroInvoice(invoiceId: string, updates: {
     const payload: Record<string, unknown> = {}
     if (updates.dueDate) payload.DueDate = updates.dueDate
     if (updates.reference !== undefined) payload.Reference = updates.reference
-    if (updates.description !== undefined || updates.amount !== undefined) {
+    if (updates.lineItems && updates.lineItems.length > 0) {
+      payload.LineAmountTypes = tax.lineAmountTypes
+      payload.LineItems = updates.lineItems.map((li) => ({ ...li, AccountCode: '200', TaxType: tax.salesTaxType }))
+    } else if (updates.description !== undefined || updates.amount !== undefined) {
       // A PUT to Invoices/{id} replaces the whole LineItems array, not just
       // the fields named — so editing only the description with no amount in
       // `updates` dropped UnitAmount from the payload entirely (undefined is

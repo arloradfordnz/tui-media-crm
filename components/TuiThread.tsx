@@ -9,6 +9,8 @@ import type { ThreadMessage } from '@/lib/tui/thread'
 import { decodeEvents, type AskQuestion } from '@/lib/tui/receipts'
 import AskSheet, { formatAnswers } from './AskSheet'
 import { renderMarkdown } from './chat-markup'
+import InvoiceCard from './InvoiceCard'
+import type { InvoicePreview } from '@/lib/tui/invoice-preview'
 
 // The one Tui surface. Before this component there were two — an AiChat widget
 // behind ⌘K with its own empty in-memory history, and a TuiPanel on the home
@@ -56,6 +58,8 @@ type Message = {
   confirms?: Confirm[]
   /** Questions Tui asked with tap-to-answer options (ask_arlo). */
   ask?: Ask
+  /** Xero invoices as they stand after this turn, drawn as cards. */
+  invoices?: InvoicePreview[]
 }
 
 export type TuiVariant = 'panel' | 'page' | 'overlay'
@@ -493,6 +497,19 @@ export default function TuiThread({
                 confirms: [...(m.confirms ?? []), { fingerprint: ev.fingerprint, action: ev.action, tone: ev.tone }],
               }))
               break
+            case 'invoice': {
+              // One card per invoice: a draft edited later in the same turn
+              // moves to the newest bubble with its new lines, rather than
+              // leaving the stale version above it.
+              const inv = ev.invoice
+              setMessages((prev) => prev.map((m, idx) => {
+                const others = (m.invoices ?? []).filter((x) => x.id !== inv.id)
+                return idx === prev.length - 1
+                  ? { ...m, invoices: [...others, inv] }
+                  : m.invoices ? { ...m, invoices: others } : m
+              }))
+              break
+            }
             case 'link':
               patchLast((m) => ({ ...m, links: [...(m.links ?? []), { path: ev.path, label: ev.label }] }))
               break
@@ -776,6 +793,10 @@ export default function TuiThread({
                     )}
                   </div>
                 )}
+
+                {(m.invoices ?? []).map((inv) => (
+                  <InvoiceCard key={inv.id} invoice={inv} />
+                ))}
 
                 {(m.confirms ?? []).map((c) => {
                   // Green for a forward step (sending an invoice), red for
