@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, Copy, Download, ExternalLink, Lock, Mail, MessageSquare, Save, Trash2 } from 'lucide-react'
-import { formatDate } from '@/lib/format'
+import { formatDate, nzDay } from '@/lib/format'
 import { keepScroll } from '@/lib/keep-scroll'
 import CustomSelect from '@/components/CustomSelect'
 import Field from '@/components/Field'
@@ -57,7 +57,7 @@ type DocData = {
   sentAt: string | null; viewedAt: string | null; lastViewedAt: string | null; viewCount: number
 }
 
-const today = () => new Date().toISOString().split('T')[0]
+const today = () => nzDay()
 
 const EMPTY_FORM: DocFormShape = {
   clientName: '',

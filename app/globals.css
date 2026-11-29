@@ -88,6 +88,7 @@
   --bg-elevated: #16223E;    /* insets sit a step ABOVE the card, not below */
   --bg-hover: #1C2B4C;       /* row / control hover, one step further up */
   --bg-border: rgba(239, 242, 248, 0.13);   /* --rule */
+  --field-border: rgba(239, 242, 248, 0.22); /* --hairline: tuimedia.nz's form-field edge */
   --text-primary: #EFF2F8;   /* --ink */
   --text-secondary: #8996B2; /* --muted */
   --text-tertiary: #6B7899;
@@ -286,7 +287,7 @@ input, textarea, select, button { font-family: inherit; }
 .field-input {
   width: 100%;
   padding: 12px 18px;
-  border: 1px solid var(--bg-border);
+  border: 1px solid var(--field-border);
   border-radius: var(--r-lg);
   font-size: var(--t-md);
   color: var(--text-primary);
@@ -295,13 +296,28 @@ input, textarea, select, button { font-family: inherit; }
   box-shadow: none;
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
 }
-.field-input::placeholder { color: var(--text-tertiary); opacity: 0.7; }
+.field-input::placeholder { color: var(--text-secondary); opacity: 0.7; }
 .field-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 .field-input:focus-visible { outline: none; }
 .field-input:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Errors are never colour alone on the site: the edge turns red AND a
+   written .field-error sits under the box. */
+.field-input[aria-invalid="true"],
+.custom-select-trigger[aria-invalid="true"] { border-color: var(--danger); }
+.field-error {
+  display: flex;
+  gap: 0.45em;
+  margin: 6px 2px 0;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--danger);
+}
+.field-error::before { content: "!"; font-weight: 700; flex: none; }
+/* Native checkboxes and radios in the accent, not the browser's blue. */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 .field-label {
   display: block;
@@ -1292,7 +1308,7 @@ input, textarea, select, button { font-family: inherit; }
   justify-content: space-between;
   gap: 8px;
   padding: 10px 12px 10px 14px;
-  border: 1px solid var(--bg-border);
+  border: 1px solid var(--field-border);
   border-radius: var(--r-lg);
   font-size: var(--t-md);
   color: var(--text-primary);
@@ -1308,15 +1324,16 @@ input, textarea, select, button { font-family: inherit; }
 .custom-select-trigger[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .custom-select-value { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.custom-select-placeholder { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-select-placeholder { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .custom-select-menu {
+  /* Solid, as tuimedia.nz's .sel-list is. It was glass (0.72), and the
+     field underneath an open list read straight through its options. */
   background: var(--bg-surface);
-  border: 1px solid var(--bg-border);
-  border-radius: var(--r-md);
-  box-shadow: 0 18px 40px rgba(6, 13, 26, 0.20), 0 2px 8px rgba(6, 13, 26, 0.08);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(239, 242, 248, 0.26);
+  border-radius: 18px;
+  padding: 6px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
   animation: selectMenuIn var(--dur-fast) ease;
   transform-origin: top center;
 }
@@ -1343,18 +1360,20 @@ input, textarea, select, button { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 0.62rem 0.85rem;
   border: none;
   background: transparent;
-  color: var(--text-primary);
-  font-size: var(--t-md);
-  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  border-radius: 13px;
   cursor: pointer;
   font-family: inherit;
   text-align: left;
 }
-.custom-select-option[data-active="true"] { background: var(--bg-elevated); }
-.custom-select-option[data-selected="true"] { color: var(--accent); }
+/* tuimedia.nz's .sel-opt: muted until hovered or chosen, the hovered row
+   sinks to the page ground, the chosen one goes ink and bold with the tick. */
+.custom-select-option[data-active="true"] { background: var(--bg-base); color: var(--text-primary); }
+.custom-select-option[data-selected="true"] { color: var(--text-primary); font-weight: 600; }
 
 /* ── Subtle link (non-primary) ────────────────────────────── */
 .link-subtle {
@@ -1372,7 +1391,7 @@ input, textarea, select, button { font-family: inherit; }
 .search-input {
   width: 100%;
   padding: 12px 18px 12px 42px;
-  border: 1px solid var(--bg-border);
+  border: 1px solid var(--field-border);
   border-radius: var(--r-pill);
   font-size: var(--t-md);
   color: var(--text-primary);
@@ -1380,7 +1399,7 @@ input, textarea, select, button { font-family: inherit; }
   outline: none;
   transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
 }
-.search-input::placeholder { color: var(--text-tertiary); opacity: 0.7; }
+.search-input::placeholder { color: var(--text-secondary); opacity: 0.7; }
 .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .search-input:focus-visible { outline: none; }
 
@@ -1769,7 +1788,6 @@ input, textarea, select, button { font-family: inherit; }
    shade off from the same card on tuimedia.nz. They keep the solid
    --surface the base rules give them. */
 .modal-content,
-.custom-select-menu,
 .drawer-panel,
 .report-panel,
 .sidebar-panel {
@@ -2540,11 +2558,9 @@ td.docs-opened-cell { display: none; }
    selector here too. */
 .btn-hero-light { backdrop-filter: blur(8px); }
 .modal-overlay { backdrop-filter: blur(6px); }
-.custom-select-menu { backdrop-filter: blur(8px); }
 .confirm-scrim { backdrop-filter: blur(6px); }
 
 .modal-content,
-.custom-select-menu,
 .drawer-panel,
 .report-panel {
   backdrop-filter: blur(20px) saturate(160%);
@@ -2748,9 +2764,11 @@ td.docs-opened-cell { display: none; }
      one as their button) is a shorter 14px on its own — fine standalone, but
      next to a text field in the same form it read as the value sitting
      noticeably further left than everything around it. Pinning it to the
-     same 18px here, inside .field, leaves the standalone control untouched
-     anywhere it's used outside a labelled field. */
-  padding-left: 18px;
+     same inset here, inside .field, leaves the standalone control untouched
+     anywhere it's used outside a labelled field. 1.5rem is the site's
+     --s-3, where its labels and values sit. */
+  padding-left: 1.5rem;
+  padding-right: 1.5rem;
 }
 
 .field > textarea.field-input {
@@ -2764,7 +2782,7 @@ td.docs-opened-cell { display: none; }
 
 .field > .field-label {
   position: absolute;
-  left: 18px;
+  left: 1.5rem;
   top: 1.05rem;
   margin: 0;
   padding: 0;
@@ -2772,7 +2790,7 @@ td.docs-opened-cell { display: none; }
   font-weight: 400;
   letter-spacing: normal;
   text-transform: none;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   pointer-events: none;
   transform-origin: left top;
   will-change: transform;
@@ -2781,6 +2799,12 @@ td.docs-opened-cell { display: none; }
 }
 
 .field > textarea.field-input + .field-label { top: 1.15rem; }
+
+/* Required fields say so, as the site's do. */
+.field > .field-input:required + .field-label::after {
+  content: " *";
+  color: var(--accent);
+}
 
 .field > .field-input:focus + .field-label,
 .field > .field-input:not(:placeholder-shown) + .field-label {
@@ -2813,7 +2837,7 @@ td.docs-opened-cell { display: none; }
 
 /* The placeholder is a spacer, not content. A real hint lives in .field-hint. */
 .field > .field-input::placeholder { color: transparent; }
-.field > .field-input:focus::placeholder { color: var(--text-tertiary); opacity: 0.7; }
+.field > .field-input:focus::placeholder { color: var(--text-secondary); opacity: 0.7; }
 
 /* The control carries focus on its own edge — the global focus ring sits 3px
    outside on a 4px radius, which against a 22px pill reads as a second,

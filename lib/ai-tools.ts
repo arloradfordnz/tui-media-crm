@@ -19,6 +19,7 @@ import { sendPortalLogin, sendProposalToClient, sendDocumentToClient } from '@/l
 import { normalizeBrand, resolveBrand, brandIdentity } from '@/lib/brand'
 import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
+import { nzDay, addDays } from '@/lib/format'
 
 // Shared tool definitions + executor for every AI surface (dashboard chat,
 // SMS assistant). One tool set, one set of side effects — a job marked
@@ -1539,8 +1540,8 @@ export async function executeTool(
 
     // ── Events ──────────────────────────────
     case 'list_events': {
-      const fromDate = (input.from_date as string) || new Date().toISOString().split('T')[0]
-      const toDate = (input.to_date as string) || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0]
+      const fromDate = (input.from_date as string) || nzDay()
+      const toDate = (input.to_date as string) || addDays(nzDay(), 30)
 
       let query = supabase.from('events').select('id, title, event_type, date, start_time, end_time, notes, job_id, client_id, jobs(name), clients(name)')
         .gte('date', fromDate)
@@ -2173,7 +2174,7 @@ export async function executeTool(
 
     case 'get_dashboard_stats': {
       const now = new Date()
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+      const startOfMonth = `${nzDay(now).slice(0, 7)}-01`
 
       const [
         { count: activeJobs },
@@ -2187,7 +2188,7 @@ export async function executeTool(
         supabase.from('jobs').select('*', { count: 'exact', head: true }).eq('status', 'review'),
         supabase.from('clients').select('*', { count: 'exact', head: true }).in('pipeline_stage', ['enquiry', 'discovery']),
         supabase.from('jobs').select('status, quote_value, created_at'),
-        supabase.from('events').select('title, event_type, date, start_time').gte('date', now.toISOString().split('T')[0]).order('date').limit(5),
+        supabase.from('events').select('title, event_type, date, start_time').gte('date', nzDay(now)).order('date').limit(5),
         supabase.from('clients').select('*', { count: 'exact', head: true }),
       ])
 
@@ -2226,7 +2227,7 @@ export async function executeTool(
 
     case 'create_xero_invoice': {
       const now = new Date()
-      const defaultDue = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10)
+      const defaultDue = addDays(nzDay(now), 7)
       const rawLines = Array.isArray(input.lines) ? (input.lines as Array<{ description?: string; quantity?: number; unit_amount?: number }>) : []
       const lineItems = rawLines
         .filter((l) => l && l.description && typeof l.unit_amount === 'number' && l.unit_amount >= 0)
@@ -2238,7 +2239,7 @@ export async function executeTool(
       const res = await createXeroInvoice({
         contactId: input.contact_id as string,
         contactName: input.contact_name as string,
-        date: now.toISOString().slice(0, 10),
+        date: nzDay(now),
         dueDate: (input.due_date as string) || defaultDue,
         lineItems,
         reference: (input.reference as string) || undefined,

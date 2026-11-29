@@ -276,7 +276,9 @@ export default function FinanceDashboard({
   const windowStart = useMemo(() => {
     const d = new Date()
     d.setMonth(d.getMonth() - (span - 1), 1)
-    return d.toISOString().slice(0, 10)
+    // Local calendar day, not toISOString (UTC), which put the 1st of the
+    // month back on the last day of the one before in NZ.
+    return d.toLocaleDateString('en-CA')
   }, [span])
   const filtered = useMemo(
     () => transactions.filter((t) => t.date >= windowStart),

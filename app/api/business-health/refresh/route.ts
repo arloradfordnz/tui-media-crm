@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
 import { fetchXeroSummary } from '@/lib/xero'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
+import { nzDay } from '@/lib/format'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -42,8 +43,8 @@ export async function GET(req: NextRequest) {
   }
 
   const now = new Date()
-  const todayISO = now.toISOString().split('T')[0]
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+  const todayISO = nzDay(now)
+  const startOfMonth = `${todayISO.slice(0, 7)}-01`
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000).toISOString()
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000).toISOString()
 

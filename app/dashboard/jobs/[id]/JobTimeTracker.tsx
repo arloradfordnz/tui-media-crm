@@ -5,7 +5,7 @@ import { Play, Square, Plus, Trash2, Pencil, X, Check, Timer, DollarSign } from 
 import CustomSelect from '@/components/CustomSelect'
 import Field from '@/components/Field'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
-import { formatNZD, formatDate } from '@/lib/format'
+import { formatNZD, formatDate, nzDay } from '@/lib/format'
 import {
   startTimer,
   stopTimer,
@@ -58,8 +58,7 @@ function formatHMS(seconds: number): string {
 }
 
 function dayKey(iso: string): string {
-  const d = new Date(iso)
-  return d.toISOString().slice(0, 10)
+  return nzDay(new Date(iso))
 }
 
 function startOfWeek(d: Date): Date {
@@ -180,7 +179,7 @@ export default function JobTimeTracker({
   const runningSeconds = running ? Math.max(0, Math.round((now - new Date(running.startedAt).getTime()) / 1000)) : 0
   const totalSeconds = completedEntries.reduce((sum, e) => sum + (e.durationSeconds || 0), 0) + runningSeconds
 
-  const todayKey = new Date().toISOString().slice(0, 10)
+  const todayKey = nzDay()
   const todaySeconds =
     completedEntries.filter((e) => dayKey(e.startedAt) === todayKey).reduce((s, e) => s + (e.durationSeconds || 0), 0) +
     (running && dayKey(running.startedAt) === todayKey ? runningSeconds : 0)
@@ -312,7 +311,7 @@ export default function JobTimeTracker({
                 <div className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{running.description}</div>
               )}
               <div className="text-xs mt-1" style={{ color: 'var(--text-tertiary)' }}>
-                Started {new Date(running.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                Started {new Date(running.startedAt).toLocaleTimeString('en-NZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Pacific/Auckland' })}
               </div>
             </div>
             <button onClick={() => handleStop(running.id)} className="btn-primary flex items-center gap-2">
@@ -353,7 +352,7 @@ export default function JobTimeTracker({
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
               <Field label="Date">
-                <input type="date" name="date" defaultValue={new Date().toISOString().slice(0, 10)} className="field-input text-sm" />
+                <input type="date" name="date" defaultValue={nzDay()} className="field-input text-sm" />
       </Field>
               <Field label="Hours">
                 <input type="number" name="hours" min={0} defaultValue={0} className="field-input text-sm" />
@@ -514,8 +513,8 @@ function EntryRow({
           {entry.description || '—'}
         </div>
         <div className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
-          {new Date(entry.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          {entry.endedAt && ` – ${new Date(entry.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+          {new Date(entry.startedAt).toLocaleTimeString('en-NZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Pacific/Auckland' })}
+          {entry.endedAt && ` – ${new Date(entry.endedAt).toLocaleTimeString('en-NZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Pacific/Auckland' })}`}
         </div>
       </div>
       {entry.billable ? (

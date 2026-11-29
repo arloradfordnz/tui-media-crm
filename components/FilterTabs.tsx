@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
-import { useTransition, useState, useEffect } from 'react'
+import { useTransition, useState } from 'react'
 import CustomSelect from './CustomSelect'
 
 export type FilterOption = { value: string; label: string }
@@ -22,7 +22,10 @@ export default function FilterTabs({
   const [optimistic, setOptimistic] = useState(current)
   const [pending, startTransition] = useTransition()
 
-  useEffect(() => { setOptimistic(current) }, [current])
+  // Follow the prop when the server sends a new value (another tab, Tui),
+  // adjusted during render rather than in an effect, which rendered twice.
+  const [seenCurrent, setSeenCurrent] = useState(current)
+  if (current !== seenCurrent) { setSeenCurrent(current); setOptimistic(current) }
 
   function onSelect(value: string) {
     if (value === optimistic) return

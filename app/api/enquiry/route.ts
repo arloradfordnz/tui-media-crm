@@ -165,11 +165,18 @@ export async function POST(req: Request) {
   // them and the history would be split across both. Update the existing record
   // instead, and append rather than overwrite the notes so the first
   // application's answers survive the second one.
-  const { data: existing } = await supabase
+  //
+  // Matched without regard to case: emails Arlo typed in by hand keep their
+  // capitals, and an exact match missed them and made a duplicate client.
+  // limit(1), not maybeSingle(), which errors (and so also made a duplicate)
+  // when two rows already share the address.
+  const { data: matches } = await supabase
     .from('clients')
-    .select('id, notes, status, pipeline_stage')
-    .eq('email', email)
-    .maybeSingle()
+    .select('id, notes, status, pipeline_stage, name, contact_person, first_contact, lead_source, brand, client_category')
+    .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c))
+    .order('created_at', { ascending: true })
+    .limit(1)
+  const existing = matches?.[0] ?? null
 
   let clientId: string | null = null
 
@@ -178,8 +185,15 @@ export async function POST(req: Request) {
     // application has no customer value or ad spend (the site only asks those
     // about ad projects), and writing its nulls over a past ad application
     // would erase answers the client gave the first time.
+    //
+    // Who they are is Arlo's record, not the form's: the name he tidied, the
+    // brand and kind of work he set, and above all when they FIRST got in
+    // touch, which a repeat enquiry used to reset to today. Those only fill a
+    // gap. The application answers themselves are updated.
+    const KEEP_IF_SET = ['name', 'contact_person', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
     const answered = Object.fromEntries(
-      Object.entries(fields).filter(([, v]) => v !== null),
+      Object.entries(fields).filter(([k, v]) =>
+        v !== null && !(KEEP_IF_SET as readonly string[]).includes(k) || (KEEP_IF_SET as readonly string[]).includes(k) && !existing[k as (typeof KEEP_IF_SET)[number]]),
     )
     const { error } = await supabase
       .from('clients')

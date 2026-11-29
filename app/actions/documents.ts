@@ -121,7 +121,9 @@ export async function signDocumentByClient(
   } catch {
     parsed = {}
   }
-  const signedAt = new Date().toLocaleDateString('en-NZ', { day: 'numeric', month: 'long', year: 'numeric' })
+  // NZ's date: the server is on UTC, so before 1pm a contract signed today
+  // was stamped with yesterday.
+  const signedAt = new Date().toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland', day: 'numeric', month: 'long', year: 'numeric' })
   // Keep a machine-readable audit timestamp alongside the display date — the
   // pretty string has no time or timezone, which is weak for a signed contract.
   // Originating IP, for the audit trail. x-forwarded-for is a list when the

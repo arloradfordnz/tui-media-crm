@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createServerSupabaseClient } from '@/lib/supabase'
+import { nzDay } from '@/lib/format'
 
 type NoteKind = 'general' | 'meeting'
 
@@ -13,7 +14,7 @@ export async function createNote(kind: NoteKind = 'general'): Promise<void> {
     .insert({
       title: kind === 'meeting' ? 'Untitled meeting' : 'Untitled note',
       kind,
-      meeting_date: kind === 'meeting' ? new Date().toISOString().slice(0, 10) : null,
+      meeting_date: kind === 'meeting' ? nzDay() : null,
     })
     .select('id')
     .single()

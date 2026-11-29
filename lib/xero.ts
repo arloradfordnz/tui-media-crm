@@ -498,10 +498,11 @@ export async function fetchXeroSummary(): Promise<XeroSummary | null> {
   const fromDate = new Date(nzYear, nzMonth - 1, 1).toISOString().slice(0, 10)
   const toDate = todayISO
 
-  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0)
-  const lastMonthStart = new Date(lastMonthEnd.getFullYear(), lastMonthEnd.getMonth(), 1)
-  const lastMonthFromDate = lastMonthStart.toISOString().slice(0, 10)
-  const lastMonthToDate = lastMonthEnd.toISOString().slice(0, 10)
+  // Last month by the NZ calendar, in UTC arithmetic so the server's own
+  // zone can't move it: on the 1st before 1pm the UTC clock is still in the
+  // previous month, and "last month" used to come out two months back.
+  const lastMonthFromDate = new Date(Date.UTC(nzYear, nzMonth - 2, 1)).toISOString().slice(0, 10)
+  const lastMonthToDate = new Date(Date.UTC(nzYear, nzMonth - 1, 0)).toISOString().slice(0, 10)
 
   const [invoicesRes, bankSummaryRes, plRes, plLastMonthRes] = await Promise.allSettled([
     xeroGet<{ Invoices?: Array<{ AmountDue: number; DueDate?: string; DueDateString?: string; Status: string; Type: string }> }>(
@@ -761,8 +762,10 @@ async function fetchMonthlyPnlChunk(months: number, monthsBack: number): Promise
   // period's LENGTH backwards, so ending it at today (1-5 Sept, five days)
   // made every comparative a five-day window too: August came back as $100
   // against its real $1,300, because it was only reporting 1-5 August.
-  const now = new Date()
-  const anchor = new Date(now.getFullYear(), now.getMonth() - monthsBack, 1)
+  // NZ's month, not the server's: on the 1st before 1pm the UTC clock is
+  // still in the month before.
+  const [nzY, nzM] = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' }).split('-').map(Number)
+  const anchor = new Date(nzY, nzM - 1 - monthsBack, 1)
   const from = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
   const to = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0)
   // Formatted in LOCAL time. toISOString() converts local midnight to UTC,

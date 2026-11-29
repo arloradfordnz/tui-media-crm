@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import { updateJobStatus } from '@/app/actions/jobs'
 import { statusLabel, statusBadgeClass } from '@/lib/format'
+import { useMounted } from '@/lib/useMounted'
 
 const OPTIONS = ['enquiry', 'booked', 'editing', 'review', 'delivered', 'archived']
 
@@ -13,12 +14,14 @@ export default function QuickStatus({ jobId, status }: { jobId: string; status: 
   const [open, setOpen] = useState(false)
   const [pending, startTransition] = useTransition()
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const [mounted, setMounted] = useState(false)
+  const mounted = useMounted()
   const btnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => { setMounted(true) }, [])
-  useEffect(() => { setCurrent(status) }, [status])
+  // Follow the prop when the server sends a new value (another tab, Tui),
+  // adjusted during render rather than in an effect, which rendered twice.
+  const [seenStatus, setSeenStatus] = useState(status)
+  if (status !== seenStatus) { setSeenStatus(status); setCurrent(status) }
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return

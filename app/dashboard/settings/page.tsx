@@ -16,28 +16,26 @@ import { getAdminIps, getRequestIp } from '@/lib/admin-ip'
 export default async function SettingsPage() {
   const supabase = await createServerSupabaseClient()
 
-  // The identity joins the Promise.all rather than gating it: the dashboard
-  // layout has already resolved it for this request, so it costs nothing here.
-  const [user, retainerInvoiceDay, adminIps, requestIp, icloudUrl, memories] = await Promise.all([
+  // One wave for everything on the page. The iCloud config, the push status
+  // and the marketer list used to be two more rounds awaited after this one,
+  // though none of them depends on anything here. The identity joins it too:
+  // the dashboard layout has already resolved it for this request.
+  const admin = createAdminClient()
+  const [user, retainerInvoiceDay, adminIps, requestIp, icloudUrl, memories, caldav, pushStatus, authListRes] = await Promise.all([
     getVerifiedUser(),
     getAppSetting('retainer_invoice_day'),
     getAdminIps(),
     getRequestIp(),
     getAppSetting('icloud_calendar_url'),
     listMemories(supabase).catch(() => null),
+    // The password never leaves the server: the card is told only whether one
+    // is saved. Status is what the last push did, so a failure is visible.
+    admin ? getCaldavConfig(admin) : null,
+    admin ? admin.from('kv_cache').select('value').eq('key', STATUS_KEY).maybeSingle() : null,
+    admin ? admin.auth.admin.listUsers({ perPage: 1000 }) : null,
   ])
+  const authList = authListRes?.data ?? null
 
-  // The password never leaves the server: the card is told only whether one is
-  // saved. Status is what the last push did, so a failure is visible.
-  const admin = createAdminClient()
-  const [caldav, pushStatus] = admin
-    ? await Promise.all([
-        getCaldavConfig(admin),
-        admin.from('kv_cache').select('value').eq('key', STATUS_KEY).maybeSingle(),
-      ])
-    : [null, null]
-
-  const { data: authList } = admin ? await admin.auth.admin.listUsers({ perPage: 1000 }) : { data: null }
   const marketers: MarketerRow[] = (authList?.users ?? [])
     .filter((u) => u.app_metadata?.role === 'marketer')
     .map((u) => ({

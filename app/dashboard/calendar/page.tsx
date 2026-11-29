@@ -4,9 +4,11 @@ import { slotEvents } from '@/lib/instagram-slots'
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string }> }) {
   const params = await searchParams
-  const now = new Date()
-  const month = params.month ? parseInt(params.month) : now.getMonth()
-  const year = params.year ? parseInt(params.year) : now.getFullYear()
+  // This month in NZ. The server's clock is UTC, which on the 1st before 1pm
+  // still says last month.
+  const [nzYear, nzMonth] = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' }).split('-').map(Number)
+  const month = params.month ? parseInt(params.month) : nzMonth - 1
+  const year = params.year ? parseInt(params.year) : nzYear
 
   const startDate = new Date(year, month, 1).toISOString()
   const endDate = new Date(year, month + 1, 0, 23, 59, 59).toISOString()

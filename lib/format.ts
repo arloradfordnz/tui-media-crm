@@ -10,6 +10,17 @@ export function formatNZD(amount: number): string {
 // in Nelson (7pm on the 13th UTC) was shown as the 13th, and the same date
 // differed between the server render and the browser.
 const NZ_TZ = 'Pacific/Auckland'
+
+/** The calendar day in New Zealand as YYYY-MM-DD. NOT toISOString(), which is
+ *  UTC: before 1pm in Nelson that is still yesterday. */
+export function nzDay(d: Date = new Date()): string {
+  return d.toLocaleDateString('en-CA', { timeZone: NZ_TZ })
+}
+
+/** A YYYY-MM-DD day moved by n days, on the calendar (no clock involved). */
+export function addDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+}
 function nzParts(d: Date): Record<string, string> {
   const out: Record<string, string> = {}
   for (const p of new Intl.DateTimeFormat('en-NZ', { timeZone: NZ_TZ, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).formatToParts(d)) {

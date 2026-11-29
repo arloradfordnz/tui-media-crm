@@ -6,6 +6,7 @@ import { Check } from 'lucide-react'
 import { updateClientCategory } from '@/app/actions/clients'
 import { statusLabel } from '@/lib/format'
 import { CLIENT_CATEGORIES, CATEGORY_LABELS } from '@/lib/client-fields'
+import { useMounted } from '@/lib/useMounted'
 
 const OPTIONS: Array<{ value: string | null; label: string }> = [
   ...CLIENT_CATEGORIES.map((c) => ({ value: c.value as string, label: c.label as string })),
@@ -17,12 +18,14 @@ export default function QuickCategory({ clientId, category }: { clientId: string
   const [open, setOpen] = useState(false)
   const [pending, startTransition] = useTransition()
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
-  const [mounted, setMounted] = useState(false)
+  const mounted = useMounted()
   const btnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => { setMounted(true) }, [])
-  useEffect(() => { setCurrent(category) }, [category])
+  // Follow the prop when the server sends a new value (another tab, Tui),
+  // adjusted during render rather than in an effect, which rendered twice.
+  const [seenCategory, setSeenCategory] = useState(category)
+  if (category !== seenCategory) { setSeenCategory(category); setCurrent(category) }
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current) return

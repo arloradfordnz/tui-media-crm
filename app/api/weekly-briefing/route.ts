@@ -5,6 +5,7 @@ import { sendWeeklyBriefingEmail } from '@/lib/email'
 import { fetchXeroSummary } from '@/lib/xero'
 import { syncClientLifetimeValues } from '@/lib/lifetime-value'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
+import { addDays } from '@/lib/format'
 
 const LAT = -41.2706
 const LNG = 173.2840
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
   ] = await Promise.all([
     fetch(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LNG}&current=temperature_2m,weather_code,wind_speed_10m&timezone=Pacific%2FAuckland`),
     supabase.from('todos').select('title, due_date, jobs:linked_job_id(name)').eq('completed', false).order('due_date', { ascending: true, nullsFirst: false }).limit(20),
-    supabase.from('events').select('title, start_time, jobs(name)').gte('date', todayISO).lt('date', new Date(now.getTime() + 86400000).toISOString().split('T')[0]).order('start_time'),
+    supabase.from('events').select('title, start_time, jobs(name)').gte('date', todayISO).lt('date', addDays(todayISO, 1)).order('start_time'),
     // Active retainer clients — the calendar shows when each is due to be filmed,
     // derived from shoots_per_month (not one-off booked events).
     supabase.from('clients').select('id, name, shoots_per_month').eq('client_category', 'retainer').neq('status', 'archived'),

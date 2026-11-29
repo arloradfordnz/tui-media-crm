@@ -25,7 +25,7 @@ export default function MarketerSettings({ marketers }: { marketers: MarketerRow
               <span style={{ color: 'var(--text-primary)' }}>
                 {m.name ? `${m.name} · ` : ''}{m.email}
                 <span style={{ color: 'var(--text-tertiary)' }}>
-                  {m.lastSignInAt ? ` · last in ${new Date(m.lastSignInAt).toLocaleDateString('en-NZ')}` : ' · hasn’t signed in yet'}
+                  {m.lastSignInAt ? ` · last in ${new Date(m.lastSignInAt).toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland' })}` : ' · hasn’t signed in yet'}
                 </span>
               </span>
               <button

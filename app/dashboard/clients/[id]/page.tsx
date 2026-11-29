@@ -85,6 +85,11 @@ export default async function ClientDetailPage({ params, searchParams }: { param
   // before it asked for anything else. They stay separate queries (each has to
   // be able to fail on its own when its migration has not run; see the
   // comments above), but separate is not the same as sequential.
+  // The backlog is only shown for retainer clients, but which kind this is
+  // isn't known until the client row lands. Starting it now costs nothing
+  // (it joins the same wave) and saves retainer pages a whole second round.
+  const backlogPromise = getContentBacklog(supabase, new Date()).catch(() => null)
+
   const [
     clientResult,
     { data: jobs },
@@ -196,7 +201,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
   // the two extra queries entirely.
   let backlog: ClientBacklog | null = null
   if (clientData.clientCategory === 'retainer') {
-    const full = await getContentBacklog(supabase, new Date()).catch(() => null)
+    const full = await backlogPromise
     backlog = full?.clients.find((c) => c.clientId === id) ?? null
   }
 
