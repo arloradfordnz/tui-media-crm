@@ -7,7 +7,7 @@ import { signDocumentByClient, submitDocumentFeedback } from '@/app/actions/docu
 import DocumentSheet, { longDate } from '@/components/DocumentSheet'
 import { statusLabel, statusBadgeClass, formatDate, formatNZD, firstName } from '@/lib/format'
 import Image from 'next/image'
-import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, Check, MessageSquare, PenLine, Archive, Plus } from 'lucide-react'
+import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, ChevronLeft, X, Check, MessageSquare, PenLine, Archive, Plus } from 'lucide-react'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import ContentProgress, { ArNextShoot, type PortalProgress } from './ContentProgress'
 import { brandIdentity, type BrandIdentity } from '@/lib/brand'
@@ -87,7 +87,10 @@ type PortalData = {
   progress: PortalProgress | null
   proposals: PortalProposal[]
   documents: Document[]
+  photos?: PortalPhoto[]
 }
+
+type PortalPhoto = { id: string; originalName: string; createdAt: string; url: string | null; downloadUrl: string | null }
 
 // The client's view of where a job is up to.
 //
@@ -348,6 +351,15 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
     ),
   })
 
+  const photos = (data.photos ?? []).filter((p) => p.url)
+  const photosBlock = photos.length > 0 && section({
+    icon: <ImageIcon className="w-4 h-4" />,
+    title: 'Your Photos',
+    arTitle: <>The <em>photos</em></>,
+    sub: `${photos.length} photo${photos.length === 1 ? '' : 's'}`,
+    children: <PhotoGallery photos={photos} />,
+  })
+
   if (ar) {
     return (
       <BrandCtx.Provider value={id}>
@@ -371,6 +383,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
               <section className="ar-section"><div className="ar-wrap"><ContentProgress progress={data.progress} ar /></div></section>
             )}
             {projectsBlock}
+            {photosBlock}
             {documentsBlock}
           </main>
           <ArCopyright />
@@ -408,6 +421,8 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
 
         {projectsBlock}
 
+        {photosBlock}
+
         {documentsBlock}
 
         <div className="text-center pt-8 pb-4">
@@ -418,6 +433,92 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
       </div>
     </div>
     </BrandCtx.Provider>
+  )
+}
+
+// A grid of the client's photos. Tapping one opens it full screen, with
+// arrows (and the keyboard) to move through the set and a Download button
+// that saves the original.
+function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
+  const [open, setOpen] = useState<number | null>(null)
+  const current = open === null ? null : photos[open]
+
+  useEffect(() => {
+    if (open === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(null)
+      if (e.key === 'ArrowRight') setOpen((i) => (i === null ? i : (i + 1) % photos.length))
+      if (e.key === 'ArrowLeft') setOpen((i) => (i === null ? i : (i - 1 + photos.length) % photos.length))
+    }
+    window.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
+  }, [open, photos.length])
+
+  function download(p: PortalPhoto) {
+    const url = p.downloadUrl || p.url
+    if (!url) return
+    const a = document.createElement('a')
+    a.href = url
+    a.rel = 'noreferrer'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+  }
+
+  return (
+    <>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {photos.map((p, i) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => setOpen(i)}
+            className="relative overflow-hidden rounded-lg"
+            style={{ aspectRatio: '1', background: 'var(--media-bg, #060D1A)', padding: 0, border: 0, cursor: 'zoom-in' }}
+            aria-label={`Open ${p.originalName}`}
+          >
+            {/* Plain <img>: the client's own file on R2, not for the optimiser. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.url!} alt={p.originalName} loading="lazy" className="w-full h-full" style={{ objectFit: 'cover', display: 'block' }} />
+          </button>
+        ))}
+      </div>
+
+      {current && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setOpen(null)}
+          style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.92)', display: 'flex', flexDirection: 'column' }}
+        >
+          <div className="flex items-center gap-2 px-4 py-3" onClick={(e) => e.stopPropagation()} style={{ color: '#fff' }}>
+            <span className="text-sm tabular-nums" style={{ opacity: 0.7 }}>{open! + 1} / {photos.length}</span>
+            <button type="button" onClick={() => download(current)} className="ml-auto flex items-center gap-1.5 text-sm rounded-md px-3 py-1.5" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
+              <Download className="w-4 h-4" /> Download
+            </button>
+            <button type="button" onClick={() => setOpen(null)} aria-label="Close" className="rounded-md p-1.5" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 relative flex items-center justify-center px-2 pb-4" style={{ minHeight: 0 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={current.url!} alt={current.originalName} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+            {photos.length > 1 && (
+              <>
+                <button type="button" aria-label="Previous photo" onClick={(e) => { e.stopPropagation(); setOpen((open! - 1 + photos.length) % photos.length) }} className="absolute left-2 rounded-full p-2" style={{ background: 'rgba(0,0,0,0.5)', color: '#fff' }}>
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button type="button" aria-label="Next photo" onClick={(e) => { e.stopPropagation(); setOpen((open! + 1) % photos.length) }} className="absolute right-2 rounded-full p-2" style={{ background: 'rgba(0,0,0,0.5)', color: '#fff' }}>
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

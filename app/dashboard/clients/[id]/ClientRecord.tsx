@@ -15,6 +15,7 @@ import {
 } from '@/lib/application-fields'
 import DatePicker from '@/components/DatePicker'
 import Field from '@/components/Field'
+import ClientPhotos from './ClientPhotos'
 import PortalAccountButton, { PortalStatus } from './PortalAccountButton'
 import { CLIENT_CATEGORIES, INDUSTRIES, BRANDS } from '@/lib/client-fields'
 
@@ -179,6 +180,7 @@ const TABS = [
   { key: 'details', label: 'Details', icon: UserCircle },
   { key: 'jobs', label: 'Jobs', icon: Briefcase },
   { key: 'documents', label: 'Documents', icon: FileText },
+  { key: 'photos', label: 'Photos', icon: Camera },
   { key: 'history', label: 'History', icon: MessageSquare },
   { key: 'notes', label: 'Notes', icon: StickyNote },
 ]
@@ -599,6 +601,8 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
           )}
         </div>
       )}
+
+      {tab === 'photos' && <ClientPhotos clientId={client.id} />}
 
       {tab === 'history' && (
         <div className="card">

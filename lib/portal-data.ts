@@ -28,7 +28,7 @@ export async function loadPortalData(client: PortalClient) {
   const monthStart = `${today.slice(0, 7)}-01`
 
   // Jobs (with deliverables) and documents don't depend on each other.
-  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }] = await Promise.all([
+  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }, { data: photoRows }] = await Promise.all([
     supabase
       .from('jobs')
       .select(`
@@ -70,6 +70,13 @@ export async function loadPortalData(client: PortalClient) {
       .gte('date', monthStart)
       .order('date', { ascending: true })
       .limit(20),
+    // Photos Arlo has put on the portal (client_photos), newest first.
+    supabase
+      .from('client_photos')
+      .select('id, file_name, original_name, created_at')
+      .eq('client_id', client.id)
+      .eq('status', 'ready')
+      .order('created_at', { ascending: false }),
   ])
 
   // The project each shoot is for, from the jobs already loaded above.
@@ -166,12 +173,21 @@ export async function loadPortalData(client: PortalClient) {
     }))
   )
 
+  const photos = await Promise.all((photoRows ?? []).map(async (p) => ({
+    id: p.id as string,
+    originalName: p.original_name as string,
+    createdAt: p.created_at as string,
+    url: await resolveFileUrl(p.file_name, null),
+    downloadUrl: await resolveDownloadUrl(p.file_name, null, p.original_name),
+  })))
+
   return {
     client: { name: client.name, contactPerson: client.contact_person ?? null, brand: client.brand ?? null },
     // The portal's server actions still authorise by token. A signed-in client
     // gets their own token passed as a prop rather than carried in the URL.
     portalToken: client.portal_token ?? '',
     jobs: jobsResolved,
+    photos,
     progress,
     proposals: (proposals ?? []).map((p) => {
       const job = p.jobs as unknown as { name: string; shoot_date: string | null; shoot_location: string | null }
