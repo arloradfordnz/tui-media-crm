@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
-import { fetchXeroContacts, createXeroContact, createXeroInvoice, fetchOutstandingInvoices, approveXeroInvoice, emailXeroInvoice, voidXeroInvoice, deleteXeroInvoice, updateXeroInvoice, getXeroInvoice, deleteXeroPayment } from '@/lib/xero'
+import { fetchXeroContacts, createXeroContact, updateXeroContact, createXeroInvoice, fetchOutstandingInvoices, approveXeroInvoice, emailXeroInvoice, voidXeroInvoice, deleteXeroInvoice, updateXeroInvoice, getXeroInvoice, deleteXeroPayment } from '@/lib/xero'
 import { fetchRecentEmails, fetchUnreadEmails, readInboxEmails } from '@/lib/mail'
 import { getContentBacklog, parseJobMonth } from '@/lib/content-backlog'
 import { INTEREST_OPTIONS, CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, START_OPTIONS, DECISION_OPTIONS, CAPACITY_OPTIONS, approxFor } from '@/lib/application-fields'
@@ -90,7 +90,7 @@ export const MUTATING_TOOLS = new Set([
   'create_proposal', 'update_proposal',
   'create_deliverable',
   'create_todo', 'complete_todo',
-  'create_xero_contact', 'create_xero_invoice', 'approve_xero_invoice', 'send_xero_invoice', 'void_xero_invoice', 'delete_xero_invoice', 'update_xero_invoice', 'remove_xero_payment',
+  'create_xero_contact', 'update_xero_contact', 'create_xero_invoice', 'approve_xero_invoice', 'send_xero_invoice', 'void_xero_invoice', 'delete_xero_invoice', 'update_xero_invoice', 'remove_xero_payment',
   'log_shoot',
   'snooze_flag', 'resolve_flag',
   'add_subscription', 'update_subscription', 'cancel_subscription',
@@ -933,6 +933,28 @@ export const TOOLS: Anthropic.Tool[] = [
         last_name: { type: 'string', description: 'Primary person last name' },
       },
       required: ['name'],
+    },
+  },
+  {
+    name: 'update_xero_contact',
+    description: "Edit an existing Xero contact: rename it, set the email invoices go to, the phone, the person, or the postal address printed on invoices. Get the contact id from list_xero_contacts. Only the fields you pass change. A rename shows on every invoice for that contact, including ones already sent.",
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contact_id: { type: 'string', description: 'Xero ContactID from list_xero_contacts' },
+        name: { type: 'string', description: 'New name as it should appear on invoices' },
+        email: { type: 'string', description: 'Email address invoices are sent to' },
+        phone: { type: 'string' },
+        first_name: { type: 'string', description: 'Primary person first name' },
+        last_name: { type: 'string', description: 'Primary person last name' },
+        address_line1: { type: 'string', description: 'Postal address, first line (street or PO Box)' },
+        address_line2: { type: 'string' },
+        city: { type: 'string' },
+        region: { type: 'string' },
+        postal_code: { type: 'string' },
+        country: { type: 'string', description: 'Defaults to New Zealand' },
+      },
+      required: ['contact_id'],
     },
   },
   {
@@ -2220,6 +2242,24 @@ export async function executeTool(
         phone: (input.phone as string) || undefined,
         firstName: (input.first_name as string) || undefined,
         lastName: (input.last_name as string) || undefined,
+      })
+      if (!res.ok) return JSON.stringify({ error: res.error })
+      return JSON.stringify({ success: true, contact: { id: res.data.ContactID, name: res.data.Name, email: res.data.EmailAddress } })
+    }
+
+    case 'update_xero_contact': {
+      const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : undefined)
+      const addressKeys = ['address_line1', 'address_line2', 'city', 'region', 'postal_code', 'country']
+      const address = addressKeys.some((k) => str(k) !== undefined)
+        ? { line1: str('address_line1'), line2: str('address_line2'), city: str('city'), region: str('region'), postalCode: str('postal_code'), country: str('country') }
+        : undefined
+      const res = await updateXeroContact(input.contact_id as string, {
+        name: str('name'),
+        email: str('email'),
+        phone: str('phone'),
+        firstName: str('first_name'),
+        lastName: str('last_name'),
+        address,
       })
       if (!res.ok) return JSON.stringify({ error: res.error })
       return JSON.stringify({ success: true, contact: { id: res.data.ContactID, name: res.data.Name, email: res.data.EmailAddress } })

@@ -1157,6 +1157,62 @@ export type XeroCreatedInvoice = {
   LineItems?: { Description?: string; Quantity?: number; UnitAmount?: number; LineAmount?: number; AccountCode?: string }[]
 }
 
+export type XeroContactUpdateInput = {
+  name?: string
+  email?: string
+  phone?: string
+  firstName?: string
+  lastName?: string
+  /** Postal address printed on invoices. Replaces the existing one. */
+  address?: { line1?: string; line2?: string; city?: string; region?: string; postalCode?: string; country?: string }
+}
+
+/**
+ * Edit an existing contact: fix a name, add the email invoices go to, or set
+ * the postal address a payer's invoice guide asks for. Only the fields passed
+ * are sent, so anything left out stays as it is in Xero. Renaming carries
+ * through to every invoice for that contact, drafts and sent ones alike.
+ */
+export async function updateXeroContact(contactId: string, input: XeroContactUpdateInput): Promise<XeroWriteResult<XeroContact>> {
+  const account = await getValidXeroAccount()
+  if (!account || !account.account_id) return { ok: false, error: 'Xero is not connected. Reconnect it from Settings.' }
+
+  const contact: Record<string, unknown> = {}
+  if (input.name?.trim()) contact.Name = input.name.trim()
+  if (input.email !== undefined) contact.EmailAddress = input.email.trim()
+  if (input.firstName !== undefined) contact.FirstName = input.firstName.trim()
+  if (input.lastName !== undefined) contact.LastName = input.lastName.trim()
+  if (input.phone !== undefined) contact.Phones = [{ PhoneType: 'DEFAULT', PhoneNumber: input.phone.trim() }]
+  if (input.address) {
+    const a = input.address
+    contact.Addresses = [{
+      AddressType: 'POBOX',
+      AddressLine1: a.line1 ?? '',
+      AddressLine2: a.line2 ?? '',
+      City: a.city ?? '',
+      Region: a.region ?? '',
+      PostalCode: a.postalCode ?? '',
+      Country: a.country ?? 'New Zealand',
+    }]
+  }
+  if (Object.keys(contact).length === 0) return { ok: false, error: 'Nothing to change: pass a name, email, phone, person or address.' }
+
+  try {
+    const res = await xeroPost<{ Contacts?: XeroContact[] }>(
+      `/Contacts/${contactId}`,
+      { Contacts: [contact] },
+      account.access_token,
+      account.account_id,
+      'POST',
+    )
+    const updated = res.Contacts?.[0]
+    if (!updated?.ContactID) return { ok: false, error: 'Xero accepted the request but returned no contact.' }
+    return { ok: true, data: updated }
+  } catch (err) {
+    return { ok: false, error: friendlyXeroError(err) }
+  }
+}
+
 // ─── GST, or the absence of it ───────────────────────────────────────────────
 // Tui Media is not GST registered (Organisation.SalesTaxBasis is "NONE"), and
 // Xero enforces that on the way in: an ACCREC invoice posted with
