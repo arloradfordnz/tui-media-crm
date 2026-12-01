@@ -192,4 +192,5 @@
 // 3.51.0 — Tui can edit Xero contacts: rename one, set the email invoices go to, the phone, the person, or the postal address printed on invoices. Only the fields given change, and a rename shows on every invoice for that contact.
 // 3.52.0 — Tui can set up, change and stop Xero repeating invoices (monthly retainer bills), and list them with their lines, schedule and auto-email. Every write waits for Arlo's Confirm button, and a second repeating invoice for the same contact is refused. Xero cannot edit one in place, so a change makes a corrected copy (keeping auto-email, item codes and the next date) and deletes the old one only after the copy exists.
 // 3.53.0 — the Tui chat box stays open while Tui is working. Anything sent mid-task waits under the conversation (dashed bubble, "Sends when Tui finishes", with an x to cancel it) and goes out as one message the moment the turn ends; whatever is being typed at that point stays in the box.
-export const APP_VERSION = '3.53.0'
+// 3.54.0 — Tui's chat starts fresh every day at midnight NZ time (it was a rolling 24 hours), and typing /clear in any Tui chat box starts it again straight away, for Tui too: earlier messages drop out of every screen and out of what Tui reads. Nothing is deleted. A /clear typed while Tui is working runs when it finishes.
+export const APP_VERSION = '3.54.0'

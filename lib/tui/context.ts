@@ -71,11 +71,12 @@ export async function buildContext(
   })
 
   // ── micro: always ───────────────────────────────────────────
+  const since = await threadSince(now)
   const [recentMessages, openTodos, memories] = await Promise.all([
     supabase
       .from('sms_messages')
       .select('direction, body, created_at')
-      .gte('created_at', threadSince())
+      .gte('created_at', since)
       .order('created_at', { ascending: false })
       .limit(12),
     supabase

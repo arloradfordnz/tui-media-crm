@@ -6,6 +6,7 @@ import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Sea
 import Image from 'next/image'
 import Link from 'next/link'
 import type { ThreadMessage } from '@/lib/tui/thread'
+import { nzToday } from '@/lib/tui/day'
 import { decodeEvents, type AskQuestion } from '@/lib/tui/receipts'
 import AskSheet, { formatAnswers } from './AskSheet'
 import { renderMarkdown } from './chat-markup'
@@ -75,6 +76,9 @@ const SUGGESTIONS = [
 // bounded so the payload stays small and the turn stays fast.
 const HISTORY_CAP = 20
 
+// "/clear" on its own, in any case, starts the conversation again.
+const isClear = (text: string) => text.trim().toLowerCase() === '/clear'
+
 // Per-tab conversation memory. Two keys, because the two behaviours are two
 // conversations: the shared thread (the Tui AI page and the ⌘K overlay, which
 // Telegram also writes into) and the dashboard scratch pad. sessionStorage,
@@ -84,13 +88,17 @@ const STORE_PREFIX = 'tui-thread:'
 // Only the tail is worth keeping anyway.
 const STORE_CAP = 60
 
+// Stamped with the NZ day, so a tab left open overnight starts fresh like the
+// server thread does. A copy from another day (or the old unstamped format) is
+// ignored.
 function readStore(key: string): Message[] | null {
   if (typeof window === 'undefined') return null
   try {
     const raw = window.sessionStorage.getItem(STORE_PREFIX + key)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as Message[]) : null
+    if (!parsed || Array.isArray(parsed) || parsed.day !== nzToday()) return null
+    return Array.isArray(parsed.messages) && parsed.messages.length > 0 ? (parsed.messages as Message[]) : null
   } catch {
     return null
   }
@@ -99,7 +107,7 @@ function readStore(key: string): Message[] | null {
 function writeStore(key: string, messages: Message[]) {
   if (typeof window === 'undefined') return
   try {
-    window.sessionStorage.setItem(STORE_PREFIX + key, JSON.stringify(messages.slice(-STORE_CAP)))
+    window.sessionStorage.setItem(STORE_PREFIX + key, JSON.stringify({ day: nzToday(), messages: messages.slice(-STORE_CAP) }))
   } catch {
     // Quota, or a browser with storage switched off. Losing the mirror is not
     // worth taking the chat down for.
@@ -140,12 +148,12 @@ function toMessages(thread: ThreadMessage[]): Message[] {
 // queued: what Arlo sent while a turn was still running. It waits here and
 // goes out as one message the moment the turn ends, so he never has to sit
 // watching the dots before typing the next thing.
-type Live = { messages: Message[]; loading: boolean; queued?: string[] }
+type Live = { messages: Message[]; loading: boolean; queued?: string[]; day?: string }
 const liveState = new Map<string, Live>()
 const liveListeners = new Map<string, Set<() => void>>()
 
 function liveSet(key: string, patch: Partial<Live>) {
-  const next = { ...(liveState.get(key) ?? { messages: [], loading: false }), ...patch }
+  const next = { ...(liveState.get(key) ?? { messages: [], loading: false }), ...patch, day: nzToday() }
   liveState.set(key, next)
   if (patch.messages) writeStore(key, next.messages)
   liveListeners.get(key)?.forEach((l) => l())
@@ -219,10 +227,12 @@ export default function TuiThread({
   // server thread (something said on Telegram since) wins instead.
   const getSnapshot = useCallback((): Live => {
     let live = liveState.get(storeKey)
+    // A conversation from yesterday, still held by a tab left open overnight.
+    if (live && !live.loading && live.day && live.day !== nzToday()) live = undefined
     if (!live) {
       const saved = readStore(storeKey)
       const settled = saved ? settleSaved(saved) : null
-      live = { messages: settled && settled.length >= seed.messages.length ? settled : seed.messages, loading: false }
+      live = { messages: settled && settled.length >= seed.messages.length ? settled : seed.messages, loading: false, day: nzToday() }
       liveState.set(storeKey, live)
     }
     return live
@@ -311,7 +321,16 @@ export default function TuiThread({
   const queuedText = queued.join('\n\n')
   useEffect(() => {
     if (loading || !queuedText) return
+    const items = getSnapshot().queued ?? []
     liveSet(storeKey, { queued: [] })
+    // A /clear typed mid-turn runs once the turn ends; anything queued after
+    // it is sent into the fresh conversation, anything before it is dropped.
+    const lastClear = items.map((q) => isClear(q)).lastIndexOf(true)
+    if (lastClear >= 0) {
+      const after = items.slice(lastClear + 1).join('\n\n')
+      void clearChat().then(() => { if (after) void sendMessage(after, [], true) })
+      return
+    }
     void sendMessage(queuedText, [], true)
     // sendMessage is re-created every render; this should only fire when a
     // turn ends with something waiting.
@@ -381,12 +400,28 @@ export default function TuiThread({
   function submit(text: string) {
     const t = text.trim()
     if (!t) return
+    if (isClear(t) && !getSnapshot().loading) {
+      setInput('')
+      void clearChat()
+      return
+    }
     if (getSnapshot().loading) {
       liveSet(storeKey, { queued: [...(getSnapshot().queued ?? []), t] })
       setInput('')
       return
     }
     void sendMessage(t)
+  }
+
+  // /clear wipes every Tui chat box in this tab and tells the server to start
+  // the conversation again from now, so Tui forgets it too.
+  async function clearChat() {
+    for (const key of ['shared', 'panel']) liveSet(key, { messages: [], queued: [] })
+    setOpenAsk(null)
+    setHasChatted(false)
+    try {
+      await fetch('/api/ai/thread', { method: 'DELETE' })
+    } catch { /* the screen is already clear; the server resets at midnight anyway */ }
   }
 
   function unqueue(index: number) {
@@ -403,7 +438,7 @@ export default function TuiThread({
     // One turn can be several bubbles here but is one assistant turn to the
     // API, which requires the roles to alternate — so consecutive bubbles are
     // rejoined before they go back out.
-    const history = mergeRoles([...messages, userMsg].slice(-HISTORY_CAP))
+    const history = mergeRoles([...getSnapshot().messages, userMsg].slice(-HISTORY_CAP))
     setMessages((prev) => [
       ...prev.map((m) => (m.ask && !m.ask.answered ? { ...m, ask: { ...m.ask, answered: true } } : m)),
       userMsg,

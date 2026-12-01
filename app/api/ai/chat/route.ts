@@ -72,6 +72,7 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
   // IMAP is still deliberately absent for the same reason web search would
   // be: a live round trip on every single message. Xero invoices are simply
   // not fetched here at all now, live or cached.
+  const since = await threadSince(now)
   const [
     { data: weekEvents },
     { data: activeJobs },
@@ -89,13 +90,13 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
     supabase.from('clients').select('*', { count: 'exact', head: true }),
     supabase.from('job_tasks').select('title, due_date, jobs(name)').eq('completed', false).not('due_date', 'is', null).lte('due_date', todayISO).order('due_date').limit(10),
     supabase.from('jobs').select('name, status, updated_at, clients(name)').in('status', ['editing', 'review']).lt('updated_at', staleThreshold).order('updated_at').limit(10),
-    supabase.from('sms_messages').select('direction, body, created_at').gte('created_at', threadSince()).order('created_at', { ascending: false }).limit(8),
+    supabase.from('sms_messages').select('direction, body, created_at').gte('created_at', since).order('created_at', { ascending: false }).limit(8),
     getContentBacklog(supabase, now).catch(() => null),
     supabase.from('clients').select('id, name').order('name').limit(60),
     listMemories(supabase).catch(() => []),
     // What the tools found on earlier turns today (lib/tui/tool-notes.ts). Its
     // own query, so a database without the column yet loses only this block.
-    supabase.from('sms_messages').select('tool_notes, created_at').eq('direction', 'outbound').not('tool_notes', 'is', null).gte('created_at', threadSince()).order('created_at', { ascending: false }).limit(6),
+    supabase.from('sms_messages').select('tool_notes, created_at').eq('direction', 'outbound').not('tool_notes', 'is', null).gte('created_at', since).order('created_at', { ascending: false }).limit(6),
   ])
 
   const clientName = (j: { clients: unknown }) => (j.clients as { name: string } | null)?.name

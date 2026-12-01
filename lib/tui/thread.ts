@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 
 // The Tui thread. Telegram and every dashboard surface read and write the same
 // sms_messages rows, so there is exactly one conversation with Tui regardless
@@ -9,12 +10,50 @@ export type ThreadMessage = {
   created_at: string
 }
 
-// The assistant forgets a conversation after a day. Nothing is deleted: rows
-// older than this are simply not shown and not sent to the model, so every
-// surface (dashboard, Telegram) starts a fresh conversation the next day. What
-// it should keep for good is in ai_memories, which this does not touch.
-export const THREAD_WINDOW_MS = 24 * 60 * 60 * 1000
-export const threadSince = () => new Date(Date.now() - THREAD_WINDOW_MS).toISOString()
+// The conversation starts fresh every day at midnight NZ time, and whenever
+// Arlo types /clear. Nothing is deleted: rows from before that point are
+// simply not shown and not sent to the model. What Tui should keep for good is
+// in ai_memories, which this does not touch.
+const CLEARED_AT_KEY = 'tui_thread_cleared_at'
+
+/** Midnight at the start of the current NZ day, as an ISO timestamp. */
+export function nzDayStartISO(now: Date = new Date()): string {
+  const day = now.toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' })
+  const utcMidnight = Date.parse(`${day}T00:00:00Z`)
+  const at = new Date(utcMidnight)
+  const offset =
+    Date.parse(at.toLocaleString('en-US', { timeZone: 'Pacific/Auckland' })) -
+    Date.parse(at.toLocaleString('en-US', { timeZone: 'UTC' }))
+  return new Date(utcMidnight - offset).toISOString()
+}
+
+/**
+ * Where the visible conversation starts: midnight NZ today, or the last
+ * /clear if that was later. app_settings is admin-only, so it is read with the
+ * service role; a failed read falls back to midnight rather than breaking chat.
+ */
+export async function threadSince(now: Date = new Date()): Promise<string> {
+  const midnight = nzDayStartISO(now)
+  try {
+    const admin = createAdminClient()
+    if (!admin) return midnight
+    const { data } = await admin.from('app_settings').select('value').eq('key', CLEARED_AT_KEY).maybeSingle()
+    const cleared = typeof data?.value === 'string' ? data.value : null
+    return cleared && cleared > midnight ? cleared : midnight
+  } catch {
+    return midnight
+  }
+}
+
+/** /clear: everything said before now drops out of every surface and the model's view. */
+export async function clearTuiThread(): Promise<boolean> {
+  const admin = createAdminClient()
+  if (!admin) return false
+  const { error } = await admin
+    .from('app_settings')
+    .upsert({ key: CLEARED_AT_KEY, value: new Date().toISOString(), updated_at: new Date().toISOString() })
+  return !error
+}
 
 // Oldest-first, which is the order the UI renders and the order the model
 // wants. The query itself is newest-first because that is the only way to take
@@ -27,7 +66,7 @@ export async function getTuiThread(
   const { data } = await supabase
     .from('sms_messages')
     .select('direction, body, created_at')
-    .gte('created_at', threadSince())
+    .gte('created_at', await threadSince())
     .order('created_at', { ascending: false })
     .limit(limit)
 
