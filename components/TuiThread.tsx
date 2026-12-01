@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowUp, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send } from 'lucide-react'
+import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { ThreadMessage } from '@/lib/tui/thread'
@@ -137,7 +137,10 @@ function toMessages(thread: ThreadMessage[]): Message[] {
 // One per store key, for the life of the tab's JS (client-side navigation
 // keeps it). Every write is mirrored to sessionStorage so a hard reload still
 // gets the words back.
-type Live = { messages: Message[]; loading: boolean }
+// queued: what Arlo sent while a turn was still running. It waits here and
+// goes out as one message the moment the turn ends, so he never has to sit
+// watching the dots before typing the next thing.
+type Live = { messages: Message[]; loading: boolean; queued?: string[] }
 const liveState = new Map<string, Live>()
 const liveListeners = new Map<string, Set<() => void>>()
 
@@ -227,6 +230,7 @@ export default function TuiThread({
   const subscribe = useCallback((l: () => void) => liveSubscribe(storeKey, l), [storeKey])
   const live = useSyncExternalStore(subscribe, getSnapshot, () => seed)
   const { messages, loading } = live
+  const queued = live.queued ?? []
 
   // Writes go to the store, never to this component, so a turn that is still
   // streaming after a route change lands where the next mount can see it.
@@ -301,6 +305,19 @@ export default function TuiThread({
     if (el && stickRef.current) el.scrollTop = el.scrollHeight
   }, [messages])
 
+  // The turn has ended (finished, failed, or stopped on a question or a
+  // Confirm card): send whatever was queued, as one message. Whatever Arlo is
+  // typing right now stays in the box.
+  const queuedText = queued.join('\n\n')
+  useEffect(() => {
+    if (loading || !queuedText) return
+    liveSet(storeKey, { queued: [] })
+    void sendMessage(queuedText, [], true)
+    // sendMessage is re-created every render; this should only fire when a
+    // turn ends with something waiting.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, queuedText, storeKey])
+
   // Mutate only the in-flight assistant message, which is always the last one.
   function patchLast(fn: (m: Message) => Message) {
     setMessages((prev) => {
@@ -359,7 +376,24 @@ export default function TuiThread({
       : 'Lost the connection before I could finish. Try again.'
   }
 
-  async function sendMessage(text: string, approvals: string[] = []) {
+  // Sending while Tui is still working queues the message instead of
+  // dropping it; it is sent as soon as the current turn finishes.
+  function submit(text: string) {
+    const t = text.trim()
+    if (!t) return
+    if (getSnapshot().loading) {
+      liveSet(storeKey, { queued: [...(getSnapshot().queued ?? []), t] })
+      setInput('')
+      return
+    }
+    void sendMessage(t)
+  }
+
+  function unqueue(index: number) {
+    liveSet(storeKey, { queued: (getSnapshot().queued ?? []).filter((_, i) => i !== index) })
+  }
+
+  async function sendMessage(text: string, approvals: string[] = [], keepInput = false) {
     if (!text.trim() || loading) return
 
     const userMsg: Message = { role: 'user', content: text.trim() }
@@ -375,7 +409,7 @@ export default function TuiThread({
       userMsg,
       { role: 'assistant', content: '' },
     ])
-    setInput('')
+    if (!keepInput) setInput('')
     setLoading(true)
     setHasChatted(true)
 
@@ -855,6 +889,37 @@ export default function TuiThread({
             </div>
           )
         })}
+        {queued.map((q, qi) => (
+          <div key={`q${qi}`} className="flex justify-end">
+            <div className="max-w-[85%] space-y-1">
+              <div
+                className="rounded-2xl px-3.5 py-2 text-sm"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px dashed var(--accent)',
+                  whiteSpace: 'pre-wrap',
+                  borderBottomRightRadius: 6,
+                }}
+              >
+                {q}
+              </div>
+              <div className="flex items-center justify-end gap-1.5 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+                <Clock className="w-3 h-3" />
+                <span>Sends when Tui finishes</span>
+                <button
+                  type="button"
+                  onClick={() => unqueue(qi)}
+                  className="inline-flex items-center rounded p-0.5"
+                  aria-label="Cancel queued message"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
 
       {/* Suggestions are an empty-state affordance, so they only appear on an
@@ -863,7 +928,7 @@ export default function TuiThread({
       {!hasChatted && messages.length === 0 && (
         <div className="tui-suggestions flex flex-wrap gap-1.5 px-5 pb-3">
           {SUGGESTIONS.map((s) => (
-            <button key={s} onClick={() => sendMessage(s)} className="suggestion-chip">
+            <button key={s} onClick={() => submit(s)} className="suggestion-chip">
               {s}
             </button>
           ))}
@@ -878,20 +943,19 @@ export default function TuiThread({
           their height from one variable, so they are the same control height
           by construction. */}
       <div className="tui-composer">
-        <form onSubmit={(e) => { e.preventDefault(); sendMessage(input) }} className="tui-composer-row">
+        <form onSubmit={(e) => { e.preventDefault(); submit(input) }} className="tui-composer-row">
           <input
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask the assistant..."
+            placeholder={loading ? 'Type your next message...' : 'Ask the assistant...'}
             className="field-input tui-composer-input"
-            disabled={loading}
           />
           <button
             type="submit"
-            disabled={!input.trim() || loading}
+            disabled={!input.trim()}
             className="btn-primary tui-composer-send"
-            aria-label="Send"
+            aria-label={loading ? 'Queue message' : 'Send'}
           >
             <ArrowUp className="w-4 h-4" />
           </button>
