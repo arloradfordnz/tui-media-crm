@@ -441,11 +441,10 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
               />
             </Field>
             <Field label="Retainer paused from" hint="First month nothing is owed. Clear it to resume">
-              <input
+              <CustomSelect
                 name="retainerPausedFrom"
-                type="month"
                 defaultValue={client.retainerPausedFrom ?? ''}
-                className="field-input"
+                options={pausedMonthOptions(client.retainerPausedFrom)}
               />
             </Field>
           </div>
@@ -660,4 +659,19 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
       <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />
     </div>
   )
+}
+
+// Not paused, then twelve months back to twelve ahead (plus the saved month if
+// it falls outside that window), labelled "December 2026".
+function pausedMonthOptions(current: string | null) {
+  const now = new Date()
+  const keys: string[] = []
+  for (let i = -12; i <= 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1)
+    keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+  if (current && !keys.includes(current)) { keys.push(current); keys.sort() }
+  const label = (k: string) => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1)
+    .toLocaleDateString('en-NZ', { month: 'long', year: 'numeric' })
+  return [{ value: '', label: 'Not paused' }, ...keys.map((k) => ({ value: k, label: label(k) }))]
 }

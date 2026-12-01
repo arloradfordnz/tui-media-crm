@@ -194,4 +194,5 @@
 // 3.53.0 — the Tui chat box stays open while Tui is working. Anything sent mid-task waits under the conversation (dashed bubble, "Sends when Tui finishes", with an x to cancel it) and goes out as one message the moment the turn ends; whatever is being typed at that point stays in the box.
 // 3.54.0 — Tui's chat starts fresh every day at midnight NZ time (it was a rolling 24 hours), and typing /clear in any Tui chat box starts it again straight away, for Tui too: earlier messages drop out of every screen and out of what Tui reads. Nothing is deleted. A /clear typed while Tui is working runs when it finishes.
 // 3.55.0 — Arlo Radford clients' portal and its sign-in pages go dark, like arloradford.nz's hero: paper on ink, the wordmark centred at the top, and a small copyright line in place of the footer. Next shoot is its own block, the date set large in Gambetta between two hairlines with the time, project and how long to go under it, and it now shows the right day (a 30 January shoot was showing as Sunday 31 January for every client, Tui Media too, because the day was converted to NZ time). The proposal page stays light, and Tui Media's portal looks the same.
-export const APP_VERSION = '3.55.0'
+// 3.55.1 — Retainer paused from on a client is a month dropdown instead of a date picker.
+export const APP_VERSION = '3.55.1'
