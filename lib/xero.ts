@@ -1565,3 +1565,241 @@ export async function fetchRepeatingInvoices(): Promise<XeroRepeatingInvoice[] |
     return null
   }
 }
+
+// ─── Repeating invoices: full detail and writes ──────────────────────────────
+// The templates Xero raises each month (retainers on the 1st). Tui can read,
+// create, edit and delete them. Every write waits for Arlo's Confirm button
+// (CONFIRM_TOOLS in lib/ai-tools.ts), because a template bills a client every
+// month until it is stopped, and the CRM itself never raises retainer invoices.
+
+export type XeroRepeatingLine = { Description: string; Quantity: number; UnitAmount: number; ItemCode?: string; DiscountRate?: number }
+
+export type XeroRepeatingInvoiceDetail = {
+  id: string
+  contactId: string
+  contactName: string
+  reference: string
+  status: string
+  /** True when Xero emails each invoice to the client as it is raised. */
+  autoEmail: boolean
+  everyMonths: number
+  dueDays: number | null
+  dueDateType: string
+  startDate: string | null
+  nextScheduledDate: string | null
+  endDate: string | null
+  lines: XeroRepeatingLine[]
+  total: number
+}
+
+type RawRepeating = {
+  RepeatingInvoiceID: string
+  Type?: string
+  Status?: string
+  Reference?: string
+  Total?: number
+  ApprovedForSending?: boolean
+  LineAmountTypes?: string
+  Contact?: { ContactID?: string; Name?: string }
+  Schedule?: {
+    Period?: number
+    Unit?: string
+    DueDate?: number
+    DueDateType?: string
+    StartDate?: string
+    NextScheduledDate?: string
+    NextScheduledDateString?: string
+    EndDate?: string
+  }
+  LineItems?: { Description?: string; Quantity?: number; UnitAmount?: number; AccountCode?: string; TaxType?: string; ItemCode?: string; DiscountRate?: number }[]
+}
+
+/** "/Date(1796083200000+0000)/" or an ISO string to YYYY-MM-DD. */
+function xeroDay(value: string | undefined): string | null {
+  if (!value) return null
+  const ms = value.match(/\/Date\((\d+)/)
+  if (ms) return new Date(Number(ms[1])).toISOString().slice(0, 10)
+  return value.slice(0, 10)
+}
+
+function toDetail(r: RawRepeating): XeroRepeatingInvoiceDetail {
+  return {
+    id: r.RepeatingInvoiceID,
+    contactId: r.Contact?.ContactID ?? '',
+    contactName: r.Contact?.Name ?? '',
+    reference: r.Reference ?? '',
+    status: r.Status ?? '',
+    autoEmail: !!r.ApprovedForSending,
+    everyMonths: r.Schedule?.Period ?? 1,
+    dueDays: typeof r.Schedule?.DueDate === 'number' ? r.Schedule.DueDate : null,
+    dueDateType: r.Schedule?.DueDateType ?? '',
+    startDate: xeroDay(r.Schedule?.StartDate),
+    nextScheduledDate: r.Schedule?.NextScheduledDateString?.slice(0, 10) ?? xeroDay(r.Schedule?.NextScheduledDate),
+    endDate: xeroDay(r.Schedule?.EndDate),
+    lines: (r.LineItems ?? []).map((li) => ({ Description: li.Description ?? '', Quantity: li.Quantity ?? 1, UnitAmount: li.UnitAmount ?? 0 })),
+    total: Number(r.Total ?? 0),
+  }
+}
+
+async function getRawRepeating(id: string, account: StoredAccount): Promise<RawRepeating | null> {
+  const res = await xeroGet<{ RepeatingInvoices?: RawRepeating[] }>(`/RepeatingInvoices/${id}`, account.access_token, account.account_id!)
+  return res.RepeatingInvoices?.[0] ?? null
+}
+
+export async function fetchRepeatingInvoiceDetails(): Promise<XeroRepeatingInvoiceDetail[] | null> {
+  const account = await getValidXeroAccount()
+  if (!account || !account.account_id) return null
+  try {
+    const res = await xeroGet<{ RepeatingInvoices?: RawRepeating[] }>('/RepeatingInvoices', account.access_token, account.account_id)
+    return (res.RepeatingInvoices ?? [])
+      .filter((r) => (r.Type ?? 'ACCREC') === 'ACCREC' && r.Status !== 'DELETED')
+      .map(toDetail)
+  } catch (err) {
+    console.warn('[xero] repeating invoices read failed:', err instanceof Error ? err.message : err)
+    return null
+  }
+}
+
+export type XeroRepeatingCreateInput = {
+  contactId: string
+  lines: XeroRepeatingLine[]
+  /** First invoice date, YYYY-MM-DD. */
+  startDate: string
+  reference?: string
+  everyMonths?: number
+  /** Days after the invoice date it is due. Defaults to 7 (the playbook). */
+  dueDays?: number
+  /** Optional last invoice date, YYYY-MM-DD. */
+  endDate?: string
+  /** True raises approved invoices; false (default) raises drafts Arlo approves himself. */
+  approve?: boolean
+  /** Xero emails each invoice to the client as it is raised. Only with approve. */
+  autoEmail?: boolean
+  /** Kept from an existing template on replace; new ones are days after the invoice date. */
+  dueDateType?: string
+}
+
+export async function createXeroRepeatingInvoice(input: XeroRepeatingCreateInput): Promise<XeroWriteResult<XeroRepeatingInvoiceDetail>> {
+  const account = await getValidXeroAccount()
+  if (!account || !account.account_id) return { ok: false, error: 'Xero is not connected. Reconnect it from Settings.' }
+  if (!input.lines.length) return { ok: false, error: 'A repeating invoice needs at least one line.' }
+  try {
+    const tax = await getXeroTaxProfile()
+    const schedule: Record<string, unknown> = {
+      Period: input.everyMonths && input.everyMonths > 0 ? Math.round(input.everyMonths) : 1,
+      Unit: 'MONTHLY',
+      DueDate: input.dueDays ?? 7,
+      DueDateType: input.dueDateType || 'DAYSAFTERBILLDATE',
+      StartDate: input.startDate,
+    }
+    if (input.endDate) schedule.EndDate = input.endDate
+    const res = await xeroPost<{ RepeatingInvoices?: RawRepeating[] }>(
+      '/RepeatingInvoices',
+      {
+        RepeatingInvoices: [{
+          Type: 'ACCREC',
+          Contact: { ContactID: input.contactId },
+          Schedule: schedule,
+          Reference: input.reference ?? '',
+          Status: input.approve ? 'AUTHORISED' : 'DRAFT',
+          ...(input.approve && input.autoEmail ? { ApprovedForSending: true, MarkAsSent: true, IncludePDF: true } : {}),
+          LineAmountTypes: tax.lineAmountTypes,
+          LineItems: input.lines.map((li) => ({ ...li, AccountCode: '200', TaxType: tax.salesTaxType })),
+        }],
+      },
+      account.access_token,
+      account.account_id,
+      'PUT',
+    )
+    const created = res.RepeatingInvoices?.[0]
+    if (!created?.RepeatingInvoiceID) return { ok: false, error: 'Xero accepted the request but returned no repeating invoice.' }
+    return { ok: true, data: toDetail(created) }
+  } catch (err) {
+    return { ok: false, error: friendlyXeroError(err) }
+  }
+}
+
+export type XeroRepeatingUpdateInput = {
+  lines?: XeroRepeatingLine[]
+  reference?: string
+  everyMonths?: number
+  dueDays?: number
+  /** Moves the next invoice date, YYYY-MM-DD. */
+  nextDate?: string
+  endDate?: string
+  approve?: boolean
+  autoEmail?: boolean
+}
+
+/**
+ * Edits a repeating invoice. Xero's API cannot change an existing template
+ * (a write to one may only set it to DELETED), so an edit is a replacement:
+ * the current template is read, a copy is created with the changed fields
+ * (keeping its auto-email setting, item codes, discounts and next date unless
+ * told otherwise), and only once that copy exists is the old one deleted.
+ * The id changes; the new one is returned.
+ */
+export async function updateXeroRepeatingInvoice(id: string, input: XeroRepeatingUpdateInput): Promise<XeroWriteResult<XeroRepeatingInvoiceDetail & { replacedId: string }>> {
+  const account = await getValidXeroAccount()
+  if (!account || !account.account_id) return { ok: false, error: 'Xero is not connected. Reconnect it from Settings.' }
+  let current: RawRepeating | null
+  try {
+    current = await getRawRepeating(id, account)
+  } catch (err) {
+    return { ok: false, error: friendlyXeroError(err) }
+  }
+  if (!current || current.Status === 'DELETED') return { ok: false, error: 'That repeating invoice is not in Xero.' }
+
+  const s = current.Schedule ?? {}
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' })
+  const next = input.nextDate ?? s.NextScheduledDateString?.slice(0, 10) ?? xeroDay(s.NextScheduledDate) ?? today
+  const approve = input.approve ?? current.Status === 'AUTHORISED'
+  const autoEmail = approve && (input.autoEmail ?? !!current.ApprovedForSending)
+  const lines = input.lines
+    ? input.lines.map((li) => ({ Description: li.Description, Quantity: li.Quantity, UnitAmount: li.UnitAmount }))
+    : (current.LineItems ?? []).map((li) => ({
+        Description: li.Description ?? '', Quantity: li.Quantity ?? 1, UnitAmount: li.UnitAmount ?? 0,
+        ...(li.ItemCode ? { ItemCode: li.ItemCode } : {}),
+        ...(li.DiscountRate ? { DiscountRate: li.DiscountRate } : {}),
+      }))
+
+  const created = await createXeroRepeatingInvoice({
+    contactId: current.Contact?.ContactID ?? '',
+    lines,
+    startDate: next,
+    reference: input.reference ?? current.Reference ?? '',
+    everyMonths: input.everyMonths ?? s.Period ?? 1,
+    dueDays: input.dueDays ?? s.DueDate ?? 7,
+    dueDateType: s.DueDateType,
+    endDate: input.endDate ?? xeroDay(s.EndDate) ?? undefined,
+    approve,
+    autoEmail,
+  })
+  if (!created.ok) return { ok: false, error: `Nothing changed: ${created.error}` }
+
+  const removed = await deleteXeroRepeatingInvoice(id)
+  if (!removed.ok) {
+    return { ok: false, error: `The new repeating invoice was made (${created.data.id}) but the old one (${id}) could not be deleted: ${removed.error}. Delete the old one in Xero, or the client will be billed twice.` }
+  }
+  return { ok: true, data: { ...created.data, replacedId: id } }
+}
+
+/** Stops a repeating invoice for good. Invoices it already raised stay. */
+export async function deleteXeroRepeatingInvoice(id: string): Promise<XeroWriteResult<true>> {
+  const account = await getValidXeroAccount()
+  if (!account || !account.account_id) return { ok: false, error: 'Xero is not connected. Reconnect it from Settings.' }
+  try {
+    const current = await getRawRepeating(id, account)
+    if (!current) return { ok: false, error: 'That repeating invoice is not in Xero.' }
+    await xeroPost(
+      `/RepeatingInvoices/${id}`,
+      { RepeatingInvoices: [{ RepeatingInvoiceID: id, Status: 'DELETED' }] },
+      account.access_token,
+      account.account_id,
+      'POST',
+    )
+    return { ok: true, data: true }
+  } catch (err) {
+    return { ok: false, error: friendlyXeroError(err) }
+  }
+}

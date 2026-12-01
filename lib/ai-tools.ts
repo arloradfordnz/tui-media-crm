@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import Anthropic from '@anthropic-ai/sdk'
-import { fetchXeroContacts, createXeroContact, updateXeroContact, createXeroInvoice, fetchOutstandingInvoices, approveXeroInvoice, emailXeroInvoice, voidXeroInvoice, deleteXeroInvoice, updateXeroInvoice, getXeroInvoice, deleteXeroPayment } from '@/lib/xero'
+import { fetchXeroContacts, createXeroContact, updateXeroContact, fetchRepeatingInvoiceDetails, createXeroRepeatingInvoice, updateXeroRepeatingInvoice, deleteXeroRepeatingInvoice, createXeroInvoice, fetchOutstandingInvoices, approveXeroInvoice, emailXeroInvoice, voidXeroInvoice, deleteXeroInvoice, updateXeroInvoice, getXeroInvoice, deleteXeroPayment } from '@/lib/xero'
 import { fetchRecentEmails, fetchUnreadEmails, readInboxEmails } from '@/lib/mail'
 import { getContentBacklog, parseJobMonth } from '@/lib/content-backlog'
 import { INTEREST_OPTIONS, CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, START_OPTIONS, DECISION_OPTIONS, CAPACITY_OPTIONS, approxFor } from '@/lib/application-fields'
@@ -91,6 +91,7 @@ export const MUTATING_TOOLS = new Set([
   'create_deliverable',
   'create_todo', 'complete_todo',
   'create_xero_contact', 'update_xero_contact', 'create_xero_invoice', 'approve_xero_invoice', 'send_xero_invoice', 'void_xero_invoice', 'delete_xero_invoice', 'update_xero_invoice', 'remove_xero_payment',
+  'create_xero_repeating_invoice', 'update_xero_repeating_invoice', 'delete_xero_repeating_invoice',
   'log_shoot',
   'snooze_flag', 'resolve_flag',
   'add_subscription', 'update_subscription', 'cancel_subscription',
@@ -128,6 +129,12 @@ export const CONFIRM_TOOLS = new Set([
   'void_xero_invoice',
   'delete_xero_invoice',
   'remove_xero_payment',
+  // A repeating invoice bills a client every month until it is stopped, and
+  // retainers are billed only by these Xero templates, so a wrong one or a
+  // second one for the same client double-bills. Arlo presses the button.
+  'create_xero_repeating_invoice',
+  'update_xero_repeating_invoice',
+  'delete_xero_repeating_invoice',
 ])
 
 // Stable identity for one specific proposed action. Keys are sorted so the
@@ -191,6 +198,31 @@ async function describeAction(name: string, input: Record<string, unknown>): Pro
     case 'void_xero_invoice': return `Void ${invoiceLabel(await xeroInvoice())}. Xero has no un-void.`
     case 'delete_xero_invoice': return `Delete ${invoiceLabel(await xeroInvoice())}. This can't be undone.`
     case 'remove_xero_payment': return 'Remove this Xero payment. The bank transaction it was matched to becomes unreconciled and needs matching again.'
+    case 'create_xero_repeating_invoice':
+    case 'update_xero_repeating_invoice': {
+      const lines = Array.isArray(input.lines) ? (input.lines as Array<{ quantity?: number; unit_amount?: number }>) : null
+      const total = lines ? lines.reduce((t, l) => t + (l.quantity && l.quantity > 0 ? l.quantity : 1) * (Number(l.unit_amount) || 0), 0) : null
+      const amount = total !== null ? ` for ${nzdFmt.format(total)}` : ''
+      const how = input.approve === true ? (input.auto_email === true ? ', approved and emailed to the client by Xero each time' : ', approved but not emailed') : input.approve === false ? ', as drafts for you to approve' : ''
+      if (name === 'create_xero_repeating_invoice') {
+        let who = 'this contact'
+        try {
+          const all = await fetchXeroContacts()
+          who = all?.find((c) => c.ContactID === id('contact_id'))?.Name ?? who
+        } catch { /* keep the generic label */ }
+        const start = input.start_date ? ` from ${id('start_date')}` : ''
+        return `Set up a repeating invoice for ${who}${amount}, every ${Number(input.every_months) > 1 ? `${input.every_months} months` : 'month'}${start}${how || ', as drafts for you to approve'}.`
+      }
+      const current = (await fetchRepeatingInvoiceDetails())?.find((r) => r.id === id('repeating_invoice_id'))
+      const label = current ? `${current.contactName}'s repeating invoice (${nzdFmt.format(current.total)}, next ${current.nextScheduledDate})` : 'this repeating invoice'
+      return `Change ${label}${amount ? `, new amount${amount}` : ''}${how}. Xero replaces it with a corrected copy.`
+    }
+    case 'delete_xero_repeating_invoice': {
+      const current = (await fetchRepeatingInvoiceDetails())?.find((r) => r.id === id('repeating_invoice_id'))
+      return current
+        ? `Stop ${current.contactName}'s repeating invoice (${nzdFmt.format(current.total)} a month, next ${current.nextScheduledDate}). Invoices already raised stay.`
+        : 'Stop this repeating invoice. Invoices already raised stay.'
+    }
     default: return `Run ${name}.`
   }
 }
@@ -955,6 +987,86 @@ export const TOOLS: Anthropic.Tool[] = [
         country: { type: 'string', description: 'Defaults to New Zealand' },
       },
       required: ['contact_id'],
+    },
+  },
+  {
+    name: 'list_xero_repeating_invoices',
+    description: 'List the repeating invoices set up in Xero (the monthly retainer bills): contact, lines, total, how often, days until due, next invoice date, whether they are drafts or approved, and whether Xero emails them automatically. Use before creating one, to check the client is not already billed.',
+    input_schema: {
+      type: 'object' as const,
+      properties: { search: { type: 'string', description: 'Optional contact name filter' } },
+      required: [],
+    },
+  },
+  {
+    name: 'create_xero_repeating_invoice',
+    description: "Set up a repeating (monthly) invoice in Xero for a contact, e.g. a new retainer. Check list_xero_repeating_invoices first: if the contact already has one, edit that instead, because two bill the client twice. Lines are itemised like normal invoices. Due in 7 days unless Arlo says otherwise. By default each invoice is raised as a draft for Arlo to approve; approve raises them approved, and auto_email (only with approve) has Xero email each one to the client. Arlo confirms before it is made.",
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        contact_id: { type: 'string', description: 'Xero ContactID from list_xero_contacts' },
+        lines: {
+          type: 'array',
+          description: 'One entry per charge',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number', description: 'Defaults to 1' },
+              unit_amount: { type: 'number' },
+            },
+            required: ['description', 'unit_amount'],
+          },
+        },
+        start_date: { type: 'string', description: 'Date of the first invoice, YYYY-MM-DD (retainers are on the 1st)' },
+        reference: { type: 'string' },
+        every_months: { type: 'number', description: 'Defaults to 1 (monthly)' },
+        due_days: { type: 'number', description: 'Days after the invoice date it is due. Defaults to 7' },
+        end_date: { type: 'string', description: 'Optional last invoice date, YYYY-MM-DD' },
+        approve: { type: 'boolean', description: 'Raise approved invoices instead of drafts' },
+        auto_email: { type: 'boolean', description: 'Xero emails each invoice to the client. Needs approve' },
+      },
+      required: ['contact_id', 'lines', 'start_date'],
+    },
+  },
+  {
+    name: 'update_xero_repeating_invoice',
+    description: "Change a repeating invoice: its lines (price), reference, how often, days until due, next invoice date, end date, draft or approved, or auto-email. Only the fields given change. Xero cannot edit one in place, so this makes a corrected copy and deletes the old one; the id changes. Arlo confirms first.",
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        repeating_invoice_id: { type: 'string', description: 'From list_xero_repeating_invoices' },
+        lines: {
+          type: 'array',
+          description: 'One entry per charge',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              quantity: { type: 'number', description: 'Defaults to 1' },
+              unit_amount: { type: 'number' },
+            },
+            required: ['description', 'unit_amount'],
+          },
+        },
+        reference: { type: 'string' },
+        every_months: { type: 'number' },
+        due_days: { type: 'number' },
+        next_date: { type: 'string', description: 'Move the next invoice date, YYYY-MM-DD' },
+        end_date: { type: 'string', description: 'Last invoice date, YYYY-MM-DD' },
+        approve: { type: 'boolean' },
+        auto_email: { type: 'boolean' },
+      },
+      required: ['repeating_invoice_id'],
+    },
+  },
+  {
+    name: 'delete_xero_repeating_invoice',
+    description: 'Stop a repeating invoice for good, e.g. a retainer that has ended. Invoices it already raised stay in Xero. Arlo confirms first.',
+    input_schema: {
+      type: 'object' as const,
+      properties: { repeating_invoice_id: { type: 'string' } },
+      required: ['repeating_invoice_id'],
     },
   },
   {
@@ -2263,6 +2375,65 @@ export async function executeTool(
       })
       if (!res.ok) return JSON.stringify({ error: res.error })
       return JSON.stringify({ success: true, contact: { id: res.data.ContactID, name: res.data.Name, email: res.data.EmailAddress } })
+    }
+
+    case 'list_xero_repeating_invoices': {
+      const all = await fetchRepeatingInvoiceDetails()
+      if (all === null) return JSON.stringify({ error: 'Could not read Xero. It may need reconnecting from Settings.' })
+      const q = typeof input.search === 'string' ? input.search.toLowerCase().trim() : ''
+      return JSON.stringify({ repeating_invoices: q ? all.filter((r) => r.contactName.toLowerCase().includes(q)) : all })
+    }
+
+    case 'create_xero_repeating_invoice':
+    case 'update_xero_repeating_invoice': {
+      const rawLines = Array.isArray(input.lines) ? (input.lines as Array<{ description?: string; quantity?: number; unit_amount?: number }>) : null
+      const lines = rawLines
+        ?.filter((l) => l && l.description && typeof l.unit_amount === 'number' && l.unit_amount >= 0)
+        .map((l) => ({ Description: l.description as string, UnitAmount: l.unit_amount as number, Quantity: l.quantity && l.quantity > 0 ? l.quantity : 1 }))
+      const num = (k: string) => (typeof input[k] === 'number' ? (input[k] as number) : undefined)
+      const str = (k: string) => (typeof input[k] === 'string' && (input[k] as string).trim() ? (input[k] as string).trim() : undefined)
+      const bool = (k: string) => (typeof input[k] === 'boolean' ? (input[k] as boolean) : undefined)
+
+      if (!('repeating_invoice_id' in input)) {
+        if (!lines?.length) return JSON.stringify({ error: 'Pass lines (description and unit_amount for each).' })
+        const existing = await fetchRepeatingInvoiceDetails()
+        const clash = existing?.filter((r) => r.contactId === input.contact_id) ?? []
+        if (clash.length) {
+          return JSON.stringify({ error: `This contact already has a repeating invoice (${clash.map((r) => `$${r.total}, next ${r.nextScheduledDate}, id ${r.id}`).join('; ')}). Edit that one with update_xero_repeating_invoice instead, or ask Arlo whether he really wants a second.` })
+        }
+        const res = await createXeroRepeatingInvoice({
+          contactId: input.contact_id as string,
+          lines,
+          startDate: input.start_date as string,
+          reference: str('reference'),
+          everyMonths: num('every_months'),
+          dueDays: num('due_days'),
+          endDate: str('end_date'),
+          approve: bool('approve'),
+          autoEmail: bool('auto_email'),
+        })
+        if (!res.ok) return JSON.stringify({ error: res.error })
+        return JSON.stringify({ success: true, repeating_invoice: res.data })
+      }
+
+      const res = await updateXeroRepeatingInvoice(input.repeating_invoice_id as string, {
+        lines: lines?.length ? lines : undefined,
+        reference: typeof input.reference === 'string' ? input.reference : undefined,
+        everyMonths: num('every_months'),
+        dueDays: num('due_days'),
+        nextDate: str('next_date'),
+        endDate: str('end_date'),
+        approve: bool('approve'),
+        autoEmail: bool('auto_email'),
+      })
+      if (!res.ok) return JSON.stringify({ error: res.error })
+      return JSON.stringify({ success: true, repeating_invoice: res.data, note: 'Xero cannot edit in place, so this is a new repeating invoice and the old one is deleted. Use the new id from now on.' })
+    }
+
+    case 'delete_xero_repeating_invoice': {
+      const res = await deleteXeroRepeatingInvoice(input.repeating_invoice_id as string)
+      if (!res.ok) return JSON.stringify({ error: res.error })
+      return JSON.stringify({ success: true })
     }
 
     case 'create_xero_invoice': {
