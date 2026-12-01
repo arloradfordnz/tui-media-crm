@@ -64,7 +64,7 @@ export async function loadPortalData(client: PortalClient) {
     // what is done and when the next one is.
     supabase
       .from('events')
-      .select('date, start_time')
+      .select('date, start_time, job_id')
       .eq('client_id', client.id)
       .eq('event_type', 'shoot')
       .gte('date', monthStart)
@@ -72,7 +72,13 @@ export async function loadPortalData(client: PortalClient) {
       .limit(20),
   ])
 
-  const shootDays = (shoots ?? []).map((e) => ({ date: String(e.date).slice(0, 10), startTime: (e.start_time as string | null) ?? null }))
+  // The project each shoot is for, from the jobs already loaded above.
+  const jobNames = new Map((jobs ?? []).map((j) => [j.id as string, j.name as string]))
+  const shootDays = (shoots ?? []).map((e) => ({
+    date: String(e.date).slice(0, 10),
+    startTime: (e.start_time as string | null) ?? null,
+    jobName: e.job_id ? jobNames.get(e.job_id as string) ?? null : null,
+  }))
   const nextShoot = shootDays.find((e) => e.date >= today) ?? null
   const retainer: ClientBacklog | null = backlog?.clients[0] ?? null
   const progress = retainer || nextShoot ? {

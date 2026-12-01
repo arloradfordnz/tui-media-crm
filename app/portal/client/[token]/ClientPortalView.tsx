@@ -9,9 +9,9 @@ import { statusLabel, statusBadgeClass, formatDate, formatNZD, firstName } from 
 import Image from 'next/image'
 import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, Check, MessageSquare, PenLine, Archive, Plus } from 'lucide-react'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
-import ContentProgress, { type PortalProgress } from './ContentProgress'
+import ContentProgress, { ArNextShoot, type PortalProgress } from './ContentProgress'
 import { brandIdentity, type BrandIdentity } from '@/lib/brand'
-import { ArFooter, ArHeader } from '../../ArloRadfordChrome'
+import { ArCopyright, ArHeader } from '../../ArloRadfordChrome'
 
 /* The client's brand (lib/brand.ts), for the cards deep in the tree. */
 const BrandCtx = createContext<BrandIdentity>(brandIdentity(null))
@@ -145,10 +145,10 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
   const router = useRouter()
   const [expandedJob, setExpandedJob] = useState<string | null>(data.jobs[0]?.id || null)
   const id = brandIdentity(data.client.brand)
-  // Arlo Radford clients get arloradford.nz's look (./../../arlo-radford.css):
-  // its header, a centred serif intro, sections under Gambetta headings with
-  // the italic word, hairline rows in place of cards, and the ink footer.
-  // Tui Media renders exactly as before.
+  // Arlo Radford clients get arloradford.nz's look in dark (../../arlo-radford.css):
+  // the centred wordmark, a centred serif intro, sections under Gambetta
+  // headings with the italic word, hairline rows in place of cards, and a
+  // copyright line for a footer. Tui Media renders exactly as before.
   const ar = id.brand === 'arlo_radford'
   const name = firstName(data.client.contactPerson) || data.client.name
 
@@ -351,23 +351,29 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
   if (ar) {
     return (
       <BrandCtx.Provider value={id}>
-        <div className="ar-theme">
-          <ArHeader>{headerActions}</ArHeader>
+        <div className="ar-theme ar-dark">
+          <ArHeader dark>{headerActions}</ArHeader>
           <main className="ar-main animate-fade-in">
             <div className="ar-intro">
+              <p className="ar-eyebrow">Client portal</p>
               <h1 className="ar-h1">Kia ora, <em>{name}</em></h1>
               <p className="ar-lede">Everything for your project in one place: the films and photos as they come in, the paperwork, and where we&apos;re up to.</p>
             </div>
 
             {/* Proposals first: an open one is the only thing waiting on the client. */}
             {proposalsBlock}
-            {data.progress && (
+            {data.progress?.nextShoot && (
+              <section className="ar-section"><div className="ar-wrap"><ArNextShoot shoot={data.progress.nextShoot} /></div></section>
+            )}
+            {/* Monthly content only for a client on a retainer; a one-off
+                shoot is fully said by the block above. */}
+            {data.progress?.retainer && (
               <section className="ar-section"><div className="ar-wrap"><ContentProgress progress={data.progress} ar /></div></section>
             )}
             {projectsBlock}
             {documentsBlock}
           </main>
-          <ArFooter />
+          <ArCopyright />
           <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />
         </div>
       </BrandCtx.Provider>

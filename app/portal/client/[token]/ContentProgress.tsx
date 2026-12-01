@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { Clapperboard, CalendarDays, Check } from 'lucide-react'
 
 // What a client sees about their monthly content: how many videos this month,
@@ -7,7 +8,8 @@ import { Clapperboard, CalendarDays, Check } from 'lucide-react'
 // and Arlo are always looking at the same number.
 
 export type PortalProgress = {
-  nextShoot: { date: string; startTime: string | null } | null
+  /** `jobName`: the project the shoot is for, when the event is tied to one. */
+  nextShoot: { date: string; startTime: string | null; jobName?: string | null } | null
   retainer: {
     videosPerMonth: number
     shootsPerMonth: number | null
@@ -20,15 +22,67 @@ export type PortalProgress = {
   } | null
 }
 
-function shootDay(date: string, startTime: string | null): string {
-  // Noon UTC keeps the calendar day the same in NZ whatever the offset.
-  const d = new Date(`${date}T12:00:00Z`)
-  const day = d.toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Pacific/Auckland' })
-  if (!startTime) return day
+// `date` is a calendar day (YYYY-MM-DD), not an instant, so it is read and
+// printed in UTC. Converting it to NZ time moved it: noon UTC is 1am the next
+// day in NZ summer, which showed a 30 January shoot as Sunday 31 January.
+function dayOf(date: string): Date {
+  return new Date(`${date}T12:00:00Z`)
+}
+
+function clockTime(startTime: string | null): string | null {
+  if (!startTime) return null
   const [h, m] = startTime.split(':').map(Number)
-  if (Number.isNaN(h)) return day
-  const time = `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`
-  return `${day}, ${time}`
+  if (Number.isNaN(h)) return null
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`
+}
+
+function shootDay(date: string, startTime: string | null): string {
+  const day = dayOf(date).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const time = clockTime(startTime)
+  return time ? `${day}, ${time}` : day
+}
+
+/** "Today", "Tomorrow", "In 9 days", "In 8 weeks": from today in NZ. */
+function countdown(date: string): string | null {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' })
+  const days = Math.round((dayOf(date).getTime() - dayOf(today).getTime()) / 86_400_000)
+  if (days < 0) return null
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  if (days < 21) return `In ${days} days`
+  return `In ${Math.round(days / 7)} weeks`
+}
+
+/**
+ * Arlo Radford's next shoot: the date set large between two hairlines, with
+ * the year, start time, project and how long to go on one line under it.
+ */
+export function ArNextShoot({ shoot }: { shoot: NonNullable<PortalProgress['nextShoot']> }) {
+  const d = dayOf(shoot.date)
+  const weekday = d.toLocaleDateString('en-NZ', { weekday: 'long', timeZone: 'UTC' })
+  const dayMonth = d.toLocaleDateString('en-NZ', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+  const time = clockTime(shoot.startTime)
+  const left = countdown(shoot.date)
+  // The year only when it isn't this one.
+  const thisYear = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' }).slice(0, 4)
+  const year = String(d.getUTCFullYear())
+  const meta = [
+    year !== thisYear && year,
+    time && `From ${time}`,
+    shoot.jobName,
+  ].filter((p): p is string => !!p)
+  return (
+    <div className="ar-shoot">
+      <p className="ar-eyebrow">Next shoot</p>
+      <p className="ar-shoot-date">{weekday} <em>{dayMonth}</em></p>
+      {/* Each piece wraps as a unit, so a phone never splits a project name
+          across lines when it doesn't have to. */}
+      <p className="ar-shoot-meta" suppressHydrationWarning>
+        {meta.map((p, i) => <Fragment key={i}>{i > 0 && ' · '}<span>{p}</span></Fragment>)}
+        {left && <>{meta.length > 0 && ' · '}<strong>{left}</strong></>}
+      </p>
+    </div>
+  )
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -112,12 +166,16 @@ export default function ContentProgress({ progress, ar = false }: { progress: Po
           </>
         )}
 
+        {/* Arlo Radford shows a booked shoot in its own block (ArNextShoot),
+            so here it only says when one isn't booked yet. */}
         {(nextShoot || month) && (
           <div className="portal-progress-rows">
+            {!(ar && nextShoot) && (
             <div className="portal-progress-row">
-              <span><CalendarDays className="w-3.5 h-3.5" /> Next shoot</span>
+              <span>{!ar && <CalendarDays className="w-3.5 h-3.5" />} Next shoot</span>
               <span>{nextShoot ? shootDay(nextShoot.date, nextShoot.startTime) : stage === 0 ? "We'll be in touch to book it" : 'Not booked yet'}</span>
             </div>
+            )}
             {month && retainer?.shootsPerMonth ? (
               <div className="portal-progress-row">
                 <span>Shoots this month</span>

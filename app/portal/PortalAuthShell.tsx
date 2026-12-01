@@ -1,6 +1,6 @@
 import Image from 'next/image'
 import { brandIdentity } from '@/lib/brand'
-import { ArFooter, ArHeader } from './ArloRadfordChrome'
+import { ArCopyright, ArHeader } from './ArloRadfordChrome'
 
 /**
  * The framing shared by the portal's login and password-setup pages.
@@ -22,11 +22,11 @@ export default function PortalAuthShell({
 }) {
   const id = brandIdentity(brand)
 
-  // Arlo Radford: arloradford.nz's paper page, header and footer.
+  // Arlo Radford: arloradford.nz's look in dark, like the portal it leads to.
   if (id.brand === 'arlo_radford') {
     return (
-      <div className="ar-theme">
-        <ArHeader />
+      <div className="ar-theme ar-dark">
+        <ArHeader dark />
         <main className="ar-auth">
           <div className="ar-auth-inner animate-fade-in">
             <div className="ar-auth-head">
@@ -39,7 +39,7 @@ export default function PortalAuthShell({
             </p>
           </div>
         </main>
-        <ArFooter />
+        <ArCopyright />
       </div>
     )
   }
