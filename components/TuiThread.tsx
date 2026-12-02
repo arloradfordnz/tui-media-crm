@@ -999,7 +999,7 @@ export default function TuiThread({
 }
 
 // What Tui is doing, in one line, in the manner of Claude's own working
-// line: a star that grows and shrinks through its frames, the current step
+// line: three morphing circles, the current step
 // (or "Thinking") with light passing through the words, and the seconds
 // elapsed once it has been a moment. The words slide over as each new step
 // starts. Once every step has finished it folds to a tick and a count, and a
@@ -1015,7 +1015,7 @@ function TuiActivity({ receipts }: { receipts: Receipt[] }) {
     const label = current?.label ?? 'Thinking'
     return (
       <div className="tui-activity" role="status" aria-live="polite">
-        <TuiStar />
+        <TuiDots />
         <span className="tui-activity-text">
           <span key={label} className="tui-activity-swap tui-live-label" data-text={`${label}…`}>{label}…</span>
         </span>
@@ -1048,18 +1048,15 @@ function TuiActivity({ receipts }: { receipts: Receipt[] }) {
   )
 }
 
-// The working star: it steps through the frames from a dot to a full burst
-// and back, which reads as breathing. A plain timer rather than CSS, because
-// the frames are characters. Holds on the full star under reduced motion.
-const STAR_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
-function TuiStar() {
-  const [f, setF] = useState(4)
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const t = setInterval(() => setF((x) => (x + 1) % STAR_FRAMES.length), 120)
-    return () => clearInterval(t)
-  }, [])
-  return <span className="tui-star" aria-hidden="true">{STAR_FRAMES[f]}</span>
+// The working mark: three accent circles that gather into one, spread
+// apart, swell and shrink out of step with each other while the group
+// slowly turns. All CSS; holds still under reduced motion.
+function TuiDots() {
+  return (
+    <span className="tui-dots" aria-hidden="true">
+      <span /><span /><span />
+    </span>
+  )
 }
 
 // Seconds since Tui started on this, shown from 3s on so a quick answer

@@ -1322,24 +1322,37 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   from { opacity: 0; transform: translateY(70%); filter: blur(2px); }
   to   { opacity: 1; transform: none; filter: none; }
 }
-/* The working star, in a warm coral like Claude's, on a fixed box so the
-   line does not shift as the frames change width. */
-.tui-star {
+/* Three accent circles. Each sits on its own spoke (--a) and moves in and
+   out along it, so the three gather into one blob, burst apart, and settle,
+   each a beat behind the last so the shape keeps changing. The whole group
+   turns slowly underneath. */
+.tui-dots {
+  position: relative;
   flex: none;
-  width: 14px;
-  text-align: center;
-  font-size: 14px;
-  line-height: 1;
-  color: #e07a5f;
-  text-shadow: 0 0 6px rgba(224, 122, 95, 0.45);
+  width: 16px;
+  height: 16px;
+  animation: tui-spin 2.4s linear infinite;
 }
-/* The working words take the same coral, with a warm light through them. */
-.tui-activity .tui-live-label {
-  color: #e07a5f;
+.tui-dots > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(110, 155, 247, 0.55);
+  animation: tui-dot-morph 1.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
 }
-.tui-activity .tui-live-label::after {
-  color: #ffd9cc;
-  text-shadow: 0 0 5px rgba(224, 122, 95, 0.9), 0 0 14px rgba(224, 122, 95, 0.55);
+.tui-dots > span:nth-child(1) { --a: 0deg; }
+.tui-dots > span:nth-child(2) { --a: 120deg; animation-delay: -0.18s; }
+.tui-dots > span:nth-child(3) { --a: 240deg; animation-delay: -0.36s; }
+@keyframes tui-dot-morph {
+  0%   { transform: rotate(var(--a)) translateX(0) scale(1.35); }
+  35%  { transform: rotate(var(--a)) translateX(5px) scale(0.75); }
+  60%  { transform: rotate(var(--a)) translateX(3.5px) scale(1); }
+  100% { transform: rotate(var(--a)) translateX(0) scale(1.35); }
 }
 .tui-activity-time {
   flex: none;
@@ -1402,7 +1415,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tui-spark::before, .tui-spark::after, .tui-activity, .tui-activity-swap { animation: none; }
+  .tui-spark::before, .tui-spark::after, .tui-activity, .tui-activity-swap, .tui-dots, .tui-dots > span { animation: none; }
+  .tui-dots > span { transform: rotate(var(--a)) translateX(4px); }
   .tui-live-label::after,
   .tui-run-dot, .tui-run-dot::after,
   .tui-search-orbit, .tui-search-ring,
