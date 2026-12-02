@@ -200,4 +200,5 @@
 // 3.56.2 — Tui's working line now works like Claude's: a coral star that steps from a dot to a full burst and back, the step name in coral with a warm light through it and an ellipsis, and the seconds elapsed from 3s on.
 // 3.56.3 — Tui's working mark is three accent circles that gather into one, spread and swell out of step while the group turns, in place of the coral star. The step name is back in the accent colour.
 // 3.56.4 — one activity line per Tui turn instead of one per bubble: "Thinking" changes in place to each step's name, goes back to Thinking between steps, and folds to one tick and step count for the whole turn when it finishes.
-export const APP_VERSION = '3.56.4'
+// 3.56.5 — Tui no longer writes an opener ("Checking Xero.") before a tool on the dashboard, since the activity line names each step itself, and if one slips through the chat drops it instead of leaving it as its own message.
+export const APP_VERSION = '3.56.5'

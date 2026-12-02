@@ -549,7 +549,18 @@ export default function TuiThread({
             case 'tool':
               if (segmentHasText) {
                 flushPendingNow()
-                setMessages((prev) => [...prev, { role: 'assistant', content: '' }])
+                // A one-liner written just before a tool ("Checking Xero.")
+                // is narration the activity line already does, so it is
+                // dropped rather than left as a bubble of its own. Anything
+                // longer is real text and keeps its bubble.
+                setMessages((prev) => {
+                  const last = prev[prev.length - 1]
+                  const text = last?.content.trim() ?? ''
+                  if (last?.role === 'assistant' && text.length <= 90 && !text.includes('\n')) {
+                    return [...prev.slice(0, -1), { ...last, content: '' }]
+                  }
+                  return [...prev, { role: 'assistant', content: '' }]
+                })
                 segmentHasText = false
               }
               patchLast((m) => ({
