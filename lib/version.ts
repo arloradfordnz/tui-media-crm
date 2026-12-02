@@ -196,4 +196,5 @@
 // 3.55.0 — Arlo Radford clients' portal and its sign-in pages go dark, like arloradford.nz's hero: paper on ink, the wordmark centred at the top, and a small copyright line in place of the footer. Next shoot is its own block, the date set large in Gambetta between two hairlines with the time, project and how long to go under it, and it now shows the right day (a 30 January shoot was showing as Sunday 31 January for every client, Tui Media too, because the day was converted to NZ time). The proposal page stays light, and Tui Media's portal looks the same.
 // 3.55.1 — Retainer paused from on a client is a month dropdown instead of a date picker.
 // 3.56.0 — Photos on the client portal. A Photos tab on each client takes as many photos as you drop in (straight to R2, four at a time) and they show in that client's portal as a gallery: tap one to open it full screen, arrow through, download the original. Nothing to approve, and the retention sweep leaves them alone. Remove one from the same tab.
-export const APP_VERSION = '3.56.0'
+// 3.56.1 — Tui's working state is one line instead of a stack: an orb with a sweeping ring and the current step's name, which slides over as each step starts. When it finishes it folds to a tick and a step count (red if something failed) that opens the full list on tap.
+export const APP_VERSION = '3.56.1'

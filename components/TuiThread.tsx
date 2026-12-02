@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send } from 'lucide-react'
+import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send, ChevronDown } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { ThreadMessage } from '@/lib/tui/thread'
@@ -788,8 +788,8 @@ export default function TuiThread({
         {messages.map((m, i) => {
           const isLast = i === messages.length - 1
           const receipts = m.receipts ?? []
-          // Dots only while there is genuinely nothing to show yet. Once a
-          // receipt exists it says more than an animation can.
+          // Thinking only while there is genuinely nothing to show yet. Once
+          // a step is running, the activity line names it instead.
           const thinking = loading && isLast && m.role === 'assistant' && !m.content && receipts.length === 0
 
           // A turn with several rounds of tools is several bubbles, and a link
@@ -811,31 +811,20 @@ export default function TuiThread({
           return (
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className="max-w-[85%] space-y-1.5">
-                {receipts.length > 0 && (
-                  <div className="space-y-1">
-                    {receipts.map((r) => (
-                      <ReceiptRow key={r.id} receipt={r} />
-                    ))}
-                  </div>
-                )}
+                {(receipts.length > 0 || thinking) && <TuiActivity receipts={receipts} />}
 
-                {(m.content || thinking) && (
+                {m.content && (
                   <div
                     className="rounded-2xl px-3.5 py-2 text-sm"
                     style={{
                       background: m.role === 'user' ? 'var(--accent)' : 'var(--bg-elevated)',
-                      color: m.role === 'user' ? 'var(--on-accent)' : thinking ? 'var(--text-tertiary)' : 'var(--text-primary)',
+                      color: m.role === 'user' ? 'var(--on-accent)' : 'var(--text-primary)',
                       whiteSpace: 'pre-wrap',
                       borderBottomRightRadius: m.role === 'user' ? 6 : undefined,
                       borderBottomLeftRadius: m.role === 'assistant' ? 6 : undefined,
                     }}
                   >
-                    {thinking ? (
-                      <div className="flex items-center gap-2.5">
-                        <span className="tui-orb" aria-hidden="true" />
-                        <span className="text-xs tui-live-label tui-live-label--quiet" data-text="Thinking">Thinking</span>
-                      </div>
-                    ) : m.role === 'assistant' ? (
+                    {m.role === 'assistant' ? (
                       <span dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) || '&#8203;' }} />
                     ) : m.content}
                   </div>
@@ -1009,8 +998,63 @@ export default function TuiThread({
   )
 }
 
-// One line of "here is what I actually did". Reads as a log entry rather than a
-// chat bubble on purpose — it is evidence, not conversation.
+// What Tui is doing, in one line. While it works the line names the current
+// step (or "Thinking" before any step) and the words slide over as each new
+// step starts, beside an orb with a turning ring (a circling lens for a web
+// search). Once every step has finished it folds to a tick and a count, and a
+// tap opens the full list, so the evidence is still there without a stack of
+// lines in the way. A step that failed keeps the line red until looked at.
+function TuiActivity({ receipts }: { receipts: Receipt[] }) {
+  const [open, setOpen] = useState(false)
+  const running = receipts.filter((r) => r.state === 'running')
+  const failed = receipts.filter((r) => r.state === 'failed').length
+  const current = running[running.length - 1]
+
+  if (receipts.length === 0 || current) {
+    const label = current?.label ?? 'Thinking'
+    return (
+      <div className="tui-activity" role="status" aria-live="polite">
+        {current?.name === 'web_search' ? (
+          <span className="tui-search-icon" aria-hidden="true">
+            <span className="tui-search-ring" />
+            <Search className="w-3 h-3 tui-search-orbit" />
+          </span>
+        ) : (
+          <span className="tui-spark" aria-hidden="true" />
+        )}
+        <span className="tui-activity-text">
+          <span key={label} className="tui-activity-swap tui-live-label" data-text={label}>{label}</span>
+        </span>
+        {receipts.length > 1 && <span className="tui-activity-count">{receipts.length}</span>}
+      </div>
+    )
+  }
+
+  const summary = failed
+    ? `${failed} of ${receipts.length} didn't go through`
+    : `${receipts.length} step${receipts.length === 1 ? '' : 's'}`
+  return (
+    <div>
+      <button
+        type="button"
+        className={`tui-activity tui-activity--done${failed ? ' tui-activity--failed' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
+        {failed ? <AlertTriangle className="w-3 h-3 shrink-0" /> : <Check className="w-3 h-3 shrink-0 tui-check-pop" />}
+        <span className="tui-activity-text">{summary}</span>
+        <ChevronDown className="w-3 h-3 shrink-0 tui-activity-chev" style={{ transform: open ? 'rotate(180deg)' : undefined }} />
+      </button>
+      {open && (
+        <div className="tui-activity-list">
+          {receipts.map((r) => <ReceiptRow key={r.id} receipt={r} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// One finished step, in the opened list.
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const running = receipt.state === 'running'
   const colour =
