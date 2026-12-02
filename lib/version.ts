@@ -197,4 +197,5 @@
 // 3.55.1 — Retainer paused from on a client is a month dropdown instead of a date picker.
 // 3.56.0 — Photos on the client portal. A Photos tab on each client takes as many photos as you drop in (straight to R2, four at a time) and they show in that client's portal as a gallery: tap one to open it full screen, arrow through, download the original. Nothing to approve, and the retention sweep leaves them alone. Remove one from the same tab.
 // 3.56.1 — Tui's working state is one line instead of a stack: an orb with a sweeping ring and the current step's name, which slides over as each step starts. When it finishes it folds to a tick and a step count (red if something failed) that opens the full list on tap.
-export const APP_VERSION = '3.56.1'
+// 3.56.2 — Tui's working line now works like Claude's: a coral star that steps from a dot to a full burst and back, the step name in coral with a warm light through it and an ellipsis, and the seconds elapsed from 3s on.
+export const APP_VERSION = '3.56.2'

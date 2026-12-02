@@ -998,10 +998,11 @@ export default function TuiThread({
   )
 }
 
-// What Tui is doing, in one line. While it works the line names the current
-// step (or "Thinking" before any step) and the words slide over as each new
-// step starts, beside an orb with a turning ring (a circling lens for a web
-// search). Once every step has finished it folds to a tick and a count, and a
+// What Tui is doing, in one line, in the manner of Claude's own working
+// line: a star that grows and shrinks through its frames, the current step
+// (or "Thinking") with light passing through the words, and the seconds
+// elapsed once it has been a moment. The words slide over as each new step
+// starts. Once every step has finished it folds to a tick and a count, and a
 // tap opens the full list, so the evidence is still there without a stack of
 // lines in the way. A step that failed keeps the line red until looked at.
 function TuiActivity({ receipts }: { receipts: Receipt[] }) {
@@ -1014,18 +1015,11 @@ function TuiActivity({ receipts }: { receipts: Receipt[] }) {
     const label = current?.label ?? 'Thinking'
     return (
       <div className="tui-activity" role="status" aria-live="polite">
-        {current?.name === 'web_search' ? (
-          <span className="tui-search-icon" aria-hidden="true">
-            <span className="tui-search-ring" />
-            <Search className="w-3 h-3 tui-search-orbit" />
-          </span>
-        ) : (
-          <span className="tui-spark" aria-hidden="true" />
-        )}
+        <TuiStar />
         <span className="tui-activity-text">
-          <span key={label} className="tui-activity-swap tui-live-label" data-text={label}>{label}</span>
+          <span key={label} className="tui-activity-swap tui-live-label" data-text={`${label}…`}>{label}…</span>
         </span>
-        {receipts.length > 1 && <span className="tui-activity-count">{receipts.length}</span>}
+        <TuiElapsed />
       </div>
     )
   }
@@ -1052,6 +1046,34 @@ function TuiActivity({ receipts }: { receipts: Receipt[] }) {
       )}
     </div>
   )
+}
+
+// The working star: it steps through the frames from a dot to a full burst
+// and back, which reads as breathing. A plain timer rather than CSS, because
+// the frames are characters. Holds on the full star under reduced motion.
+const STAR_FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
+function TuiStar() {
+  const [f, setF] = useState(4)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const t = setInterval(() => setF((x) => (x + 1) % STAR_FRAMES.length), 120)
+    return () => clearInterval(t)
+  }, [])
+  return <span className="tui-star" aria-hidden="true">{STAR_FRAMES[f]}</span>
+}
+
+// Seconds since Tui started on this, shown from 3s on so a quick answer
+// never flashes a counter.
+function TuiElapsed() {
+  const [start] = useState(() => Date.now())
+  const [now, setNow] = useState(start)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const secs = Math.floor((now - start) / 1000)
+  if (secs < 3) return null
+  return <span className="tui-activity-time">{secs}s</span>
 }
 
 // One finished step, in the opened list.

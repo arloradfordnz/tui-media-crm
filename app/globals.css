@@ -1322,17 +1322,30 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   from { opacity: 0; transform: translateY(70%); filter: blur(2px); }
   to   { opacity: 1; transform: none; filter: none; }
 }
-.tui-activity-count {
+/* The working star, in a warm coral like Claude's, on a fixed box so the
+   line does not shift as the frames change width. */
+.tui-star {
   flex: none;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
+  width: 14px;
   text-align: center;
+  font-size: 14px;
+  line-height: 1;
+  color: #e07a5f;
+  text-shadow: 0 0 6px rgba(224, 122, 95, 0.45);
+}
+/* The working words take the same coral, with a warm light through them. */
+.tui-activity .tui-live-label {
+  color: #e07a5f;
+}
+.tui-activity .tui-live-label::after {
+  color: #ffd9cc;
+  text-shadow: 0 0 5px rgba(224, 122, 95, 0.9), 0 0 14px rgba(224, 122, 95, 0.55);
+}
+.tui-activity-time {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
-  background: var(--bg-elevated);
 }
 .tui-activity--done {
   color: var(--text-tertiary);
