@@ -786,11 +786,21 @@ export default function TuiThread({
           </div>
         )}
         {messages.map((m, i) => {
-          const isLast = i === messages.length - 1
-          const receipts = m.receipts ?? []
-          // Thinking only while there is genuinely nothing to show yet. Once
-          // a step is running, the activity line names it instead.
-          const thinking = loading && isLast && m.role === 'assistant' && !m.content && receipts.length === 0
+          // One activity line per turn, not one per bubble. A turn that runs
+          // tools over several rounds is several assistant bubbles in a row;
+          // the line sits at the top of the first and gathers every step from
+          // the whole run, so "Thinking" turns into each step's name in place
+          // and folds to one tick and count when the turn is over.
+          const startsRun = m.role === 'assistant' && messages[i - 1]?.role !== 'assistant'
+          let runReceipts: Receipt[] = []
+          let runIsLive = false
+          if (startsRun) {
+            let k = i
+            for (; k < messages.length && messages[k].role === 'assistant'; k++) {
+              runReceipts = runReceipts.concat(messages[k].receipts ?? [])
+            }
+            runIsLive = loading && k === messages.length
+          }
 
           // A turn with several rounds of tools is several bubbles, and a link
           // arrives attached to whichever one was open when the tool ran — so
@@ -811,7 +821,7 @@ export default function TuiThread({
           return (
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className="max-w-[85%] space-y-1.5">
-                {(receipts.length > 0 || thinking) && <TuiActivity receipts={receipts} />}
+                {startsRun && (runIsLive || runReceipts.length > 0) && <TuiActivity receipts={runReceipts} live={runIsLive} />}
 
                 {m.content && (
                   <div
@@ -1005,13 +1015,15 @@ export default function TuiThread({
 // starts. Once every step has finished it folds to a tick and a count, and a
 // tap opens the full list, so the evidence is still there without a stack of
 // lines in the way. A step that failed keeps the line red until looked at.
-function TuiActivity({ receipts }: { receipts: Receipt[] }) {
+function TuiActivity({ receipts, live }: { receipts: Receipt[]; live: boolean }) {
   const [open, setOpen] = useState(false)
   const running = receipts.filter((r) => r.state === 'running')
   const failed = receipts.filter((r) => r.state === 'failed').length
   const current = running[running.length - 1]
 
-  if (receipts.length === 0 || current) {
+  // Between steps, while Tui is still working out what to do next, it goes
+  // back to "Thinking" rather than folding early.
+  if (live || current) {
     const label = current?.label ?? 'Thinking'
     return (
       <div className="tui-activity" role="status" aria-live="polite">
