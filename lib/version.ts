@@ -201,4 +201,5 @@
 // 3.56.3 — Tui's working mark is three accent circles that gather into one, spread and swell out of step while the group turns, in place of the coral star. The step name is back in the accent colour.
 // 3.56.4 — one activity line per Tui turn instead of one per bubble: "Thinking" changes in place to each step's name, goes back to Thinking between steps, and folds to one tick and step count for the whole turn when it finishes.
 // 3.56.5 — Tui no longer writes an opener ("Checking Xero.") before a tool on the dashboard, since the activity line names each step itself, and if one slips through the chat drops it instead of leaving it as its own message.
-export const APP_VERSION = '3.56.5'
+// 3.57.0 — shoot locations on every job. The location field searches addresses and businesses as you type (Google Places once GOOGLE_MAPS_API_KEY is set, OpenStreetMap until then), works out the return km from home by road when you pick one, and an Add location button takes a second or third site for retainer months. Each site can have its own shoot day, and /api/mileage downloads the tax year's trips as a CSV for the mileage log. Existing free-text locations carry across and get a one-click Work out km.
+export const APP_VERSION = '3.57.0'

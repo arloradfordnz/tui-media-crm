@@ -1,6 +1,6 @@
 {
   "name": "tui-media-os",
-  "version": "3.56.5",
+  "version": "3.57.0",
   "private": true,
   "scripts": {
     "dev": "next dev",

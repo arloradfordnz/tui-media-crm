@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Check, Film, Video, AlertTriangle, Megaphone } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
 import DatePicker from '@/components/DatePicker'
+import LocationInput from '@/components/LocationInput'
 import { statusLabel } from '@/lib/format'
 import Field from '@/components/Field'
 
@@ -49,6 +50,8 @@ export default function NewJobPage() {
   const [jobName, setJobName] = useState('')
   const [shootDate, setShootDate] = useState('')
   const [shootLocation, setShootLocation] = useState('')
+  // What the address autocomplete resolved the typed text to, if anything.
+  const [locationPick, setLocationPick] = useState<{ id: string | null; main: string; secondary: string; session: string } | null>(null)
   const [quoteValue, setQuoteValue] = useState('')
   const [expectedAmount, setExpectedAmount] = useState('')
   const [expectedPaymentDate, setExpectedPaymentDate] = useState('')
@@ -285,7 +288,7 @@ export default function NewJobPage() {
 
           <ProjectAndMoney
             shootDate={shootDate} setShootDate={setShootDate}
-            shootLocation={shootLocation} setShootLocation={setShootLocation}
+            shootLocation={shootLocation} setShootLocation={setShootLocation} setLocationPick={setLocationPick}
             quoteValue={quoteValue} setQuoteValue={setQuoteValue}
             expectedAmount={expectedAmount} setExpectedAmount={setExpectedAmount}
             expectedPaymentDate={expectedPaymentDate} setExpectedPaymentDate={setExpectedPaymentDate}
@@ -349,7 +352,7 @@ export default function NewJobPage() {
 
           <ProjectAndMoney
             shootDate={shootDate} setShootDate={setShootDate}
-            shootLocation={shootLocation} setShootLocation={setShootLocation}
+            shootLocation={shootLocation} setShootLocation={setShootLocation} setLocationPick={setLocationPick}
             quoteValue={quoteValue} setQuoteValue={setQuoteValue}
             expectedAmount={expectedAmount} setExpectedAmount={setExpectedAmount}
             expectedPaymentDate={expectedPaymentDate} setExpectedPaymentDate={setExpectedPaymentDate}
@@ -368,6 +371,14 @@ export default function NewJobPage() {
           <input type="hidden" name="jobType" value={jobType} />
           <input type="hidden" name="shootDate" value={shootDate} />
           <input type="hidden" name="shootLocation" value={shootLocation} />
+          {locationPick && (
+            <>
+              <input type="hidden" name="shootLocationPlaceId" value={locationPick.id ?? ''} />
+              <input type="hidden" name="shootLocationMain" value={locationPick.main} />
+              <input type="hidden" name="shootLocationSecondary" value={locationPick.secondary} />
+              <input type="hidden" name="shootLocationSession" value={locationPick.session} />
+            </>
+          )}
           <input type="hidden" name="quoteValue" value={quoteValue || (jobType === 'social_media' ? monthlyRetainer : '')} />
           <input type="hidden" name="expectedAmount" value={expectedAmount} />
           <input type="hidden" name="expectedPaymentDate" value={expectedPaymentDate} />
@@ -483,7 +494,7 @@ export default function NewJobPage() {
 // same thing on screen is what made the wizard feel generic.
 function ProjectAndMoney({
   shootDate, setShootDate,
-  shootLocation, setShootLocation,
+  shootLocation, setShootLocation, setLocationPick,
   quoteValue, setQuoteValue,
   expectedAmount, setExpectedAmount,
   expectedPaymentDate, setExpectedPaymentDate,
@@ -493,6 +504,7 @@ function ProjectAndMoney({
 }: {
   shootDate: string; setShootDate: (v: string) => void
   shootLocation: string; setShootLocation: (v: string) => void
+  setLocationPick: (p: { id: string | null; main: string; secondary: string; session: string } | null) => void
   quoteValue: string; setQuoteValue: (v: string) => void
   expectedAmount: string; setExpectedAmount: (v: string) => void
   expectedPaymentDate: string; setExpectedPaymentDate: (v: string) => void
@@ -512,8 +524,14 @@ function ProjectAndMoney({
         </Field>
       </div>
       <Field label="Shoot Location">
-        <input value={shootLocation} onChange={(e) => setShootLocation(e.target.value)} className="field-input" placeholder="Venue, City" />
+        <LocationInput
+          value={shootLocation}
+          // Typing after a pick means the pick no longer describes the text.
+          onTextChange={(t) => { setShootLocation(t); setLocationPick(null) }}
+          onPick={(p, session) => setLocationPick(p.id ? { id: p.id, main: p.main, secondary: p.secondary, session } : null)}
+        />
       </Field>
+      <p className="text-xs -mt-3" style={{ color: 'var(--text-tertiary)' }}>The return km from home is worked out when the job is saved. Add more sites on the job page.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Expected Payment (NZD)">
           <input type="number" step="0.01" value={expectedAmount} onChange={(e) => setExpectedAmount(e.target.value)} className="field-input" placeholder="Defaults to quote" />

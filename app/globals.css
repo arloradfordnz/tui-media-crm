@@ -4438,3 +4438,19 @@ html:has(.dash-root) {
 .shoot-shotlist { color: var(--text-primary); }
 .shoot-list { display: flex; flex-direction: column; gap: 6px; font-size: var(--t-sm); color: var(--text-primary); padding-left: 18px; list-style: disc; }
 .shoot-shotlist-edit { font-family: inherit; line-height: 1.6; }
+
+/* ── Shoot locations card (job page) ────────────────────────────────────────
+   Address | shoot day | km | remove on one line; on a phone the address takes
+   the full width and the rest wraps under it. The mobile rule sits directly
+   after the base rule (see AGENTS.md: the big mobile block is earlier in the
+   file and would lose to a base rule defined after it). */
+.job-location-row { display: flex; align-items: center; gap: 10px; }
+.job-location-address { flex: 1; min-width: 0; }
+.job-location-date { width: 150px; flex-shrink: 0; }
+.job-location-km { width: 130px; flex-shrink: 0; font-size: var(--t-sm); color: var(--text-primary); white-space: nowrap; }
+@media (max-width: 768px) {
+  .job-location-row { flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--bg-border); }
+  .job-location-address { flex: 0 0 100%; }
+  .job-location-date { flex: 1; width: auto; }
+  .job-location-km { width: auto; }
+}
