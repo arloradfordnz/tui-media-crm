@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useActionState, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { approveDelivery, approveDeliveries, markViewedMany, markDownloaded, requestDeliverableRevision, recordDocumentView } from '@/app/actions/portal'
 import { signDocumentByClient, submitDocumentFeedback } from '@/app/actions/documents'
@@ -462,9 +463,13 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
 
 // A grid of the client's photos. Tapping one opens it full screen, with
 // arrows (and the keyboard) to move through the set and a Download button
-// that saves the original.
+// that saves the original. Above the grid, Download all, and Select to pick
+// the ones to save.
 function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
   const [open, setOpen] = useState<number | null>(null)
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [saving, setSaving] = useState<{ done: number; total: number } | null>(null)
   const current = open === null ? null : photos[open]
 
   useEffect(() => {
@@ -481,6 +486,8 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
   }, [open, photos.length])
 
   function download(p: PortalPhoto) {
+    // downloadUrl is presigned with Content-Disposition: attachment, so this
+    // saves the original rather than opening it in the tab.
     const url = p.downloadUrl || p.url
     if (!url) return
     const a = document.createElement('a')
@@ -491,24 +498,113 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
     document.body.removeChild(a)
   }
 
+  // One file at a time with a short gap: browsers drop downloads fired in the
+  // same tick, and Chrome asks once to allow several from the site. No zip:
+  // a shoot is gigabytes, too much to build in a phone's memory or to push
+  // through a serverless function.
+  async function downloadMany(list: PortalPhoto[]) {
+    if (saving || list.length === 0) return
+    setSaving({ done: 0, total: list.length })
+    for (let i = 0; i < list.length; i++) {
+      download(list[i])
+      setSaving({ done: i + 1, total: list.length })
+      if (i < list.length - 1) await new Promise((r) => setTimeout(r, 700))
+    }
+    setTimeout(() => setSaving(null), 1500)
+  }
+
+  function toggle(id: string) {
+    setPicked((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+  }
+
+  function stopSelecting() {
+    setSelecting(false)
+    setPicked(new Set())
+  }
+
+  const pickedPhotos = photos.filter((p) => picked.has(p.id))
+
   return (
     <>
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-        {photos.map((p, i) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => setOpen(i)}
-            className="relative overflow-hidden rounded-lg"
-            style={{ aspectRatio: '1', background: 'var(--media-bg, #060D1A)', padding: 0, border: 0, cursor: 'zoom-in' }}
-            aria-label={`Open ${p.originalName}`}
-          >
-            <GalleryTile photo={p} />
+      <div className="flex items-center gap-2 mb-2 flex-wrap">
+        {saving ? (
+          <span className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+            {saving.done < saving.total ? `Downloading ${saving.done} of ${saving.total}…` : `Downloaded ${saving.total} photo${saving.total === 1 ? '' : 's'}`}
+          </span>
+        ) : selecting ? (
+          // The count lives on the Download button; a "3 selected" label as
+          // well pushed the row onto two lines on a phone.
+          <button type="button" className="btn-ghost btn-xs" onClick={() => setPicked(picked.size === photos.length ? new Set() : new Set(photos.map((p) => p.id)))}>
+            {picked.size === photos.length ? 'None' : 'All'}
           </button>
-        ))}
+        ) : null}
+        <div className="flex items-center gap-2 ml-auto">
+          {selecting ? (
+            <>
+              <button type="button" className="btn-primary btn-xs" disabled={picked.size === 0 || !!saving} onClick={() => downloadMany(pickedPhotos)}>
+                <Download className="w-3.5 h-3.5" /> Download{picked.size > 0 ? ` ${picked.size}` : ''}
+              </button>
+              <button type="button" className="btn-secondary btn-xs" onClick={stopSelecting}>Done</button>
+            </>
+          ) : (
+            <>
+              {photos.length > 1 && (
+                <button type="button" className="btn-secondary btn-xs" onClick={() => setSelecting(true)}>
+                  <Check className="w-3.5 h-3.5" /> Select
+                </button>
+              )}
+              <button type="button" className="btn-secondary btn-xs" disabled={!!saving} onClick={() => downloadMany(photos)}>
+                <Download className="w-3.5 h-3.5" /> {photos.length > 1 ? `Download all (${photos.length})` : 'Download'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {current && (
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+        {photos.map((p, i) => {
+          const on = picked.has(p.id)
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => (selecting ? toggle(p.id) : setOpen(i))}
+              className="relative overflow-hidden rounded-lg"
+              style={{ aspectRatio: '1', background: 'var(--media-bg, #060D1A)', padding: 0, border: 0, cursor: selecting ? 'pointer' : 'zoom-in' }}
+              aria-label={selecting ? `${on ? 'Deselect' : 'Select'} ${p.originalName}` : `Open ${p.originalName}`}
+              aria-pressed={selecting ? on : undefined}
+            >
+              <GalleryTile photo={p} />
+              {selecting && (
+                <>
+                  <span
+                    aria-hidden
+                    style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', boxShadow: on ? 'inset 0 0 0 3px var(--accent, #3B82F6)' : 'none', background: on ? 'rgba(0,0,0,0.18)' : 'rgba(0,0,0,0.05)' }}
+                  />
+                  <span
+                    aria-hidden
+                    className="flex items-center justify-center"
+                    style={{ position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: 999, background: on ? 'var(--accent, #3B82F6)' : 'rgba(0,0,0,0.35)', border: on ? 'none' : '2px solid rgba(255,255,255,0.9)', color: '#fff' }}
+                  >
+                    {on && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+                  </span>
+                </>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Portaled to <body>: the portal's .card has contain: layout, which
+          makes it the box a position: fixed child is placed in. Rendered
+          inside it, the viewer sat at the card's top, mostly off screen,
+          so tapping a photo looked like it did nothing. */}
+      {current && createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -540,7 +636,8 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
               </>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   )
@@ -620,7 +717,7 @@ function PhotoSetCard({ photos, jobId, onApproveSet }: { photos: DeliveryFile[];
       ))}
 
       <div className="flex gap-2 flex-wrap items-center">
-        <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>Tap a photo to see it full size and download it.</p>
+        <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>Tap a photo to see it full size.</p>
         {waiting.length > 0 && (
           <button onClick={() => onApproveSet(waiting.map((p) => p.id), jobId)} className="btn-primary btn-sm ml-auto">
             <Check className="w-3.5 h-3.5" /> {waiting.length === photos.length && photos.length > 1 ? 'Approve all' : 'Approve'}
