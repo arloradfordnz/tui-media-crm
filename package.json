@@ -1,6 +1,6 @@
 {
   "name": "tui-media-os",
-  "version": "3.56.5",
+  "version": "3.56.6",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -21,6 +21,7 @@
     "@supabase/ssr": "^0.10.0",
     "@supabase/supabase-js": "^2.101.1",
     "dotenv": "^17.4.0",
+    "heic-to": "^1.6.7",
     "imapflow": "^1.6.6",
     "jose": "^6.2.2",
     "lucide-react": "^1.7.0",

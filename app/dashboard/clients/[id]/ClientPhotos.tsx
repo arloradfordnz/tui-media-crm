@@ -7,6 +7,41 @@ import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 
 type Photo = { id: string; originalName: string; createdAt: string; url: string | null }
 
+// iPhone photos are HEIC, and Chrome hands a .heic file over with an EMPTY
+// file.type. The old `type.startsWith('image/')` filter silently dropped every
+// one of them, so a mixed selection uploaded only its JPEG/PNG and said
+// "1 photo added". Recognise photos by extension too, and convert HEIC to JPEG
+// in the browser: only Safari can display HEIC, so the client's portal would
+// show blank tiles in Chrome even if the original went up.
+const PHOTO_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff', heic: 'image/heic', heif: 'image/heif',
+}
+function extOf(name: string) {
+  const dot = name.lastIndexOf('.')
+  return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
+}
+function isPhoto(f: File) {
+  return f.type.startsWith('image/') || extOf(f.name) in PHOTO_TYPES
+}
+function isHeicFile(f: File) {
+  const t = f.type.toLowerCase()
+  return t === 'image/heic' || t === 'image/heif' || extOf(f.name) === 'heic' || extOf(f.name) === 'heif'
+}
+// What actually goes to R2: HEIC becomes a JPEG, anything else keeps its bytes
+// but gets a real Content-Type if the browser left it blank.
+async function prepare(file: File): Promise<File> {
+  if (isHeicFile(file)) {
+    // Loaded only when a HEIC turns up: the decoder is a few MB of wasm.
+    const { heicTo } = await import('heic-to')
+    const jpeg = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 })
+    const base = file.name.slice(0, file.name.length - extOf(file.name).length - 1) || 'photo'
+    return new File([jpeg], `${base}.jpg`, { type: 'image/jpeg' })
+  }
+  if (file.type) return file
+  return new File([file], file.name, { type: PHOTO_TYPES[extOf(file.name)] ?? 'image/jpeg' })
+}
+
 // Photos on the client's portal: drop in as many as you like, they upload
 // straight to R2 a few at a time and appear in the portal's Photos gallery.
 export default function ClientPhotos({ clientId }: { clientId: string }) {
@@ -33,7 +68,8 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
     return () => { live = false }
   }, [api])
 
-  async function uploadOne(file: File) {
+  async function uploadOne(original: File) {
+    const file = await prepare(original)
     const res = await fetch(api, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -50,7 +86,9 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
   }
 
   async function upload(list: FileList | File[]) {
-    const files = Array.from(list).filter((f) => f.type.startsWith('image/'))
+    const all = Array.from(list)
+    const files = all.filter(isPhoto)
+    const skipped = all.length - files.length
     if (files.length === 0) { toast({ tone: 'error', title: 'Only photos can go here' }); return }
     setProgress({ done: 0, total: files.length })
     let failed = 0
@@ -68,6 +106,7 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
     const ok = files.length - failed
     if (ok) toast({ tone: 'success', title: `${ok} photo${ok === 1 ? '' : 's'} added to the portal` })
     if (failed) toast({ tone: 'error', title: `${failed} photo${failed === 1 ? '' : 's'} didn't upload`, detail: 'Try those again.' })
+    if (skipped) toast({ tone: 'error', title: `${skipped} file${skipped === 1 ? ' wasn\'t a photo' : 's weren\'t photos'}`, detail: 'Those were left out.' })
   }
 
   function askRemove(photo: Photo) {
@@ -101,7 +140,7 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.heic,.heif"
           multiple
           hidden
           onChange={(e) => { if (e.target.files?.length) upload(e.target.files); e.target.value = '' }}

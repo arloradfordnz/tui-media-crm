@@ -201,4 +201,5 @@
 // 3.56.3 — Tui's working mark is three accent circles that gather into one, spread and swell out of step while the group turns, in place of the coral star. The step name is back in the accent colour.
 // 3.56.4 — one activity line per Tui turn instead of one per bubble: "Thinking" changes in place to each step's name, goes back to Thinking between steps, and folds to one tick and step count for the whole turn when it finishes.
 // 3.56.5 — Tui no longer writes an opener ("Checking Xero.") before a tool on the dashboard, since the activity line names each step itself, and if one slips through the chat drops it instead of leaving it as its own message.
-export const APP_VERSION = '3.56.5'
+// 3.56.6 — Adding several photos to a client's portal uploads all of them. iPhone HEIC photos were silently skipped in Chrome (it gives them no file type), so only the JPEGs went up; they are now converted to JPEG in the browser so they show on any device, and anything that isn't a photo is reported instead of quietly dropped.
+export const APP_VERSION = '3.56.6'
