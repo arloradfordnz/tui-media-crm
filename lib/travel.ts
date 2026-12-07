@@ -14,7 +14,7 @@
 // lookup. They are 178 Collingwood Street as Nominatim placed it.
 
 export const HOME_ADDRESS = '178 Collingwood Street, Nelson'
-const HOME = { lat: -41.278068, lon: 173.2865126 }
+export const HOME = { lat: -41.278068, lon: 173.2865126 }
 export const TRAVEL_RATE_PER_KM = 1
 
 const UA = 'TuiMediaCRM/1.0 (travel calculator)'

@@ -15,6 +15,8 @@ import DatePicker from '@/components/DatePicker'
 import JobTimeTracker, { type TimeEntry } from './JobTimeTracker'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import Field from '@/components/Field'
+import ShootLocations from './ShootLocations'
+import type { JobLocation } from '@/app/actions/job-locations'
 
 const JOB_STATUSES = ['enquiry', 'booked', 'editing', 'review', 'live', 'delivered', 'handed_over', 'archived']
 
@@ -90,6 +92,7 @@ type JobData = {
   status: string
   shootDate: string | null
   shootLocation: string | null
+  locations: JobLocation[]
   quoteValue: number | null
   expectedAmount: number | null
   expectedPaymentDate: string | null
@@ -381,7 +384,7 @@ export default function JobRecord({ job }: { job: JobData }) {
           <div className="flex items-center gap-4 mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
             <Link href={`/dashboard/clients/${job.client.id}`} style={{ color: 'var(--accent)' }}>{job.client.name}</Link>
             {job.shootDate && <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> {formatDate(job.shootDate)}</span>}
-            {job.shootLocation && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {job.shootLocation}</span>}
+            {job.shootLocation && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {job.shootLocation}{job.locations.length > 1 ? ` +${job.locations.length - 1} more` : ''}</span>}
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -419,9 +422,6 @@ export default function JobRecord({ job }: { job: JobData }) {
       </Field>
             <Field label="Shoot Date">
               <DatePicker name="shootDate" defaultValue={job.shootDate?.split('T')[0] || ''} className="field-input" />
-      </Field>
-            <Field label="Shoot Location">
-              <input name="shootLocation" defaultValue={job.shootLocation || ''} className="field-input" />
       </Field>
             <Field label="Quote Value (NZD)">
               <input name="quoteValue" type="number" step="0.01" defaultValue={job.quoteValue || ''} className="field-input" />
@@ -499,6 +499,8 @@ export default function JobRecord({ job }: { job: JobData }) {
           {state?.error && <div className="alert alert-danger">{state.error}</div>}
           <button type="submit" disabled={pending} className="btn-primary">{pending ? 'Saving...' : 'Save Changes'}</button>
         </form>
+
+        <ShootLocations jobId={job.id} initial={job.locations} />
 
         {/* Task Checklist */}
         <div className="card">

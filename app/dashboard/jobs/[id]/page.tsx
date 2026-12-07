@@ -15,6 +15,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     { data: proposals },
     { data: activities },
     timeEntriesRes,
+    locationsRes,
   ] = await Promise.all([
     supabase
       .from('jobs')
@@ -29,6 +30,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     supabase.from('proposals').select('id, status, token, total_value, pricing_mode, price_suffix, sent_at, responded_at, created_at').eq('job_id', id).order('created_at', { ascending: false }),
     supabase.from('activities').select('id, action, details, created_at').eq('job_id', id).order('created_at', { ascending: false }).limit(20),
     supabase.from('time_entries').select('id, description, category, started_at, ended_at, duration_seconds, billable, hourly_rate').eq('job_id', id).order('started_at', { ascending: false }),
+    supabase.from('job_locations').select('id, position, address, lat, lng, return_km, drive_minutes, shoot_date, distance_source').eq('job_id', id).order('position', { ascending: true }),
   ])
 
   // Fallback if time-tracking or campaign columns don't exist yet (migration
@@ -63,6 +65,21 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     status: job.status,
     shootDate: job.shoot_date,
     shootLocation: job.shoot_location,
+    // Until the job_locations migration has run, the select errors and data is
+    // null: fall back to the old single field so the card still shows it.
+    locations: locationsRes.data
+      ? locationsRes.data.map((l) => ({
+          id: l.id as string,
+          position: l.position as number,
+          address: l.address as string,
+          lat: l.lat as number | null,
+          lng: l.lng as number | null,
+          returnKm: l.return_km === null ? null : Number(l.return_km),
+          driveMinutes: l.drive_minutes as number | null,
+          shootDate: l.shoot_date as string | null,
+          distanceSource: l.distance_source as string | null,
+        }))
+      : [],
     quoteValue: job.quote_value,
     expectedAmount: job.expected_amount as number | null,
     expectedPaymentDate: (job.expected_payment_date as string | null) ?? null,
