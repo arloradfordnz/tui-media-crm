@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
-import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
+import { signedDownloadUrlAttachment } from '@/lib/r2'
+import { isPhotoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 
 // The download link emailed to a client's marketing person when a cut is
 // approved. Public: the share_token is the auth, and it opens that one file
@@ -34,7 +35,7 @@ type Admin = NonNullable<ReturnType<typeof createAdminClient>>
 async function setPage(admin: Admin, deliverableId: string) {
   const { data: files } = await admin
     .from('delivery_files')
-    .select('file_name, file_url, original_name, share_token, mime_type')
+    .select('id, file_name, file_url, original_name, share_token, mime_type')
     .eq('deliverable_id', deliverableId)
     .eq('delivery_status', 'approved')
     .is('archived_at', null)
@@ -44,13 +45,15 @@ async function setPage(admin: Admin, deliverableId: string) {
   const tiles = await Promise.all(files.map(async (f) => {
     const name = f.original_name || 'Photo'
     const href = `/api/share/${f.share_token}`
-    const isImage = !!f.mime_type?.startsWith('image/') && !/\.(heic|heif)$/i.test(name)
-    const thumb = isImage && f.file_name && !/^https?:\/\//.test(f.file_url || '')
-      ? await signedDownloadUrl(f.file_name, 60 * 60).catch(() => null)
-      : null
+    // The small gallery preview (lib/thumbs.ts), never the full-size file: a
+    // set can be over a hundred camera JPEGs. A preview not made yet is made
+    // through the signed fallback route the portal uses.
+    const photo = !!f.file_name && !f.file_url && isPhotoMime(f.mime_type, name)
+    const thumb = photo ? await signedThumbUrl(f.file_name).catch(() => null) : null
+    const fallback = photo ? thumbRouteUrl('d', f.id) : null
     return `<a href="${href}" style="display:block;text-decoration:none;color:#EFF2F8;">` +
       (thumb
-        ? `<img src="${esc(thumb)}" alt="" loading="lazy" style="display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:#0E1A30;">`
+        ? `<img src="${esc(thumb)}" alt="" loading="lazy"${fallback ? ` onerror="this.onerror=null;this.src='${esc(fallback)}'"` : ''} style="display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:#0E1A30;">`
         : `<div style="width:100%;aspect-ratio:1;border-radius:10px;background:#0E1A30;"></div>`) +
       `<span style="display:block;font-size:12px;color:#8996B2;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(name)}</span></a>`
   }))

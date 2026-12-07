@@ -1,3 +1,5 @@
+import { after } from 'next/server'
+import { makeThumb, thumbKey } from '@/lib/thumbs'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
 import { signedUploadUrl, signedDownloadUrl, deleteObject } from '@/lib/r2'
@@ -61,12 +63,16 @@ export async function PATCH(request: Request, { params }: Params) {
   const { id } = await params
   const { photoId } = await request.json()
   const supabase = await createServerSupabaseClient()
-  const { error } = await supabase
+  const { data: photo, error } = await supabase
     .from('client_photos')
     .update({ status: 'ready' })
     .eq('id', photoId)
     .eq('client_id', id)
+    .select('file_name')
+    .single()
   if (error) return Response.json({ error: error.message }, { status: 500 })
+  // The portal gallery's preview (lib/thumbs.ts), after the response.
+  if (photo?.file_name) after(() => makeThumb(photo.file_name).catch((e) => console.error('[photos thumb]', e)))
   return Response.json({ ok: true })
 }
 
@@ -85,6 +91,7 @@ export async function DELETE(request: Request, { params }: Params) {
     .single()
   if (!photo) return Response.json({ error: 'Not found.' }, { status: 404 })
   try { await deleteObject(photo.file_name) } catch { /* already gone */ }
+  try { await deleteObject(thumbKey(photo.file_name)) } catch { /* never made */ }
   await supabase.from('client_photos').delete().eq('id', photoId).eq('client_id', id)
   return Response.json({ ok: true })
 }
