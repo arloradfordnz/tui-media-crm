@@ -47,6 +47,12 @@ export async function makeThumb(key: string) {
   return thumbKey(key)
 }
 
+// Records that the preview exists, so the portal links to it directly.
+type Admin = { from: (table: string) => { update: (v: Record<string, unknown>) => { eq: (c: string, v: string) => PromiseLike<unknown> } } }
+export async function markThumbReady(admin: Admin, kind: ThumbKind, id: string) {
+  await admin.from(kind === 'd' ? 'delivery_files' : 'client_photos').update({ thumb_ready: true }).eq('id', id)
+}
+
 export async function signedThumbUrl(key: string) {
   return signedDownloadUrl(thumbKey(key), 60 * 60 * 24 * 7)
 }

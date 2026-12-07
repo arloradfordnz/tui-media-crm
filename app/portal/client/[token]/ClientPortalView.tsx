@@ -555,17 +555,30 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
 function GalleryTile({ photo }: { photo: PortalPhoto }) {
   const chain = [photo.thumbUrl, photo.thumbFallback, photo.url].filter((u): u is string => !!u)
   const [step, setStep] = useState(0)
+  const ref = useRef<HTMLImageElement>(null)
+  const next = () => setStep((i) => (i + 1 < chain.length ? i + 1 : i))
+  // The portal is server-rendered, so a tile can fail before React is there
+  // to hear its error event, and stay a broken image for good. Check once on
+  // mount for an image that has already finished without any pixels.
+  useEffect(() => {
+    const img = ref.current
+    if (img && img.complete && img.naturalWidth === 0 && img.getAttribute('src')) next()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step])
   const src = chain[step]
   if (!src) return null
   // Plain <img>: the client's own file on R2, not for the optimiser.
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      ref={ref}
       src={src}
-      alt={photo.originalName}
+      // The button around it is labelled; alt text here only ever showed up
+      // as a filename printed over a tile that hadn't loaded.
+      alt=""
       loading="lazy"
       decoding="async"
-      onError={() => setStep((i) => (i + 1 < chain.length ? i + 1 : i))}
+      onError={next}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
     />
   )
@@ -770,7 +783,9 @@ function AdaptiveVideo({ src, type }: { src: string; type: string | null }) {
           if (v.videoWidth && v.videoHeight) setRatio(v.videoWidth / v.videoHeight)
         }}
       >
-        <source src={src} type={type || undefined} />
+        {/* #t=0.1 makes Safari fetch and paint the opening frame as the
+            poster; with metadata alone it leaves the player black. */}
+        <source src={src.includes('#') ? src : `${src}#t=0.1`} type={type || undefined} />
       </video>
     </div>
   )

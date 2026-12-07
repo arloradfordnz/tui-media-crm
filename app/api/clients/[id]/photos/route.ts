@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { makeThumb, thumbKey } from '@/lib/thumbs'
+import { makeThumb, markThumbReady, thumbKey } from '@/lib/thumbs'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
 import { signedUploadUrl, signedDownloadUrl, deleteObject } from '@/lib/r2'
@@ -72,7 +72,11 @@ export async function PATCH(request: Request, { params }: Params) {
     .single()
   if (error) return Response.json({ error: error.message }, { status: 500 })
   // The portal gallery's preview (lib/thumbs.ts), after the response.
-  if (photo?.file_name) after(() => makeThumb(photo.file_name).catch((e) => console.error('[photos thumb]', e)))
+  if (photo?.file_name) {
+    after(() => makeThumb(photo.file_name)
+      .then(() => markThumbReady(supabase, 'p', photoId))
+      .catch((e) => console.error('[photos thumb]', e)))
+  }
   return Response.json({ ok: true })
 }
 
