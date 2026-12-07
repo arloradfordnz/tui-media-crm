@@ -13,7 +13,7 @@ import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
  * function is scoped to that one client_id and nothing else.
  */
 
-type RawDeliveryFile = { id: string; file_name: string; original_name: string; file_url: string | null; mime_type: string | null; version_label: string; delivery_status: string; download_enabled: boolean; personal_note: string | null; created_at: string; archived_at: string | null }
+type RawDeliveryFile = { id: string; file_name: string; original_name: string; file_url: string | null; mime_type: string | null; version_label: string; delivery_status: string; download_enabled: boolean; personal_note: string | null; created_at: string; archived_at: string | null; thumb_ready?: boolean }
 type RawRevision = { id: string; round: number; request: string; status: string; reply: string | null; created_at: string }
 type RawDeliverable = { id: string; title: string; description: string | null; completed: boolean; revision_limit: number | null; revisions_used: number | null; delivery_files: RawDeliveryFile[]; revisions: RawRevision[] | null }
 type RawJob = { id: string; name: string; status: string; job_type: string | null; shoot_date: string | null; deliverables: RawDeliverable[] }
@@ -36,7 +36,7 @@ export async function loadPortalData(client: PortalClient) {
         id, name, status, job_type, shoot_date,
         deliverables(
           id, title, description, completed, revision_limit, revisions_used,
-          delivery_files(id, file_name, original_name, file_url, mime_type, version_label, delivery_status, download_enabled, personal_note, created_at, archived_at),
+          delivery_files(id, file_name, original_name, file_url, mime_type, version_label, delivery_status, download_enabled, personal_note, created_at, archived_at, thumb_ready),
           revisions(*)
         )
       `)
@@ -74,7 +74,7 @@ export async function loadPortalData(client: PortalClient) {
     // Photos Arlo has put on the portal (client_photos), newest first.
     supabase
       .from('client_photos')
-      .select('id, file_name, original_name, created_at')
+      .select('id, file_name, original_name, created_at, thumb_ready')
       .eq('client_id', client.id)
       .eq('status', 'ready')
       .order('created_at', { ascending: false }),
@@ -162,10 +162,11 @@ export async function loadPortalData(client: PortalClient) {
             // that 404s. Both stay null and the card explains itself instead.
             fileUrl: f.archived_at ? null : await resolveFileUrl(f.file_name, f.file_url),
             downloadUrl: f.archived_at ? null : await resolveDownloadUrl(f.file_name, f.file_url, f.original_name),
-            // Photos get a small preview for the gallery grid (lib/thumbs.ts),
-            // and a route that makes one if it isn't there yet.
+            // Photos get a small preview for the gallery grid (lib/thumbs.ts):
+            // straight from R2 once it exists, else through the route that
+            // makes it.
             ...(!f.archived_at && f.file_name && !f.file_url && isPhotoMime(f.mime_type, f.original_name) ? {
-              thumbUrl: await signedThumbUrl(f.file_name).catch(() => null),
+              thumbUrl: f.thumb_ready ? await signedThumbUrl(f.file_name).catch(() => null) : null,
               thumbFallback: thumbRouteUrl('d', f.id),
             } : {}),
             mimeType: f.mime_type,
@@ -186,7 +187,7 @@ export async function loadPortalData(client: PortalClient) {
     createdAt: p.created_at as string,
     url: await resolveFileUrl(p.file_name, null),
     downloadUrl: await resolveDownloadUrl(p.file_name, null, p.original_name),
-    thumbUrl: await signedThumbUrl(p.file_name).catch(() => null),
+    thumbUrl: p.thumb_ready ? await signedThumbUrl(p.file_name).catch(() => null) : null,
     thumbFallback: thumbRouteUrl('p', p.id),
   })))
 

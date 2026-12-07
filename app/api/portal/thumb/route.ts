@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl } from '@/lib/r2'
-import { makeThumb, signedThumbUrl, thumbExists, verifyThumbRequest } from '@/lib/thumbs'
+import { makeThumb, markThumbReady, signedThumbUrl, thumbExists, verifyThumbRequest } from '@/lib/thumbs'
 
 // A gallery tile whose preview isn't in R2 yet lands here (the <img> falls
 // back to this URL on error). Makes the preview, stores it, and redirects to
@@ -26,6 +26,7 @@ export async function GET(request: Request) {
   let target: string
   try {
     if (!(await thumbExists(key))) await makeThumb(key)
+    await markThumbReady(admin, kind, id)
     target = await signedThumbUrl(key)
   } catch (e) {
     console.error('[portal/thumb]', key, e)
