@@ -25,6 +25,9 @@ type DeliveryFile = {
   versionLabel: string
   deliveryStatus: string
   downloadEnabled: boolean
+  // Photos only: the gallery's small preview, and the route that makes it.
+  thumbUrl?: string | null
+  thumbFallback?: string
   personalNote: string | null
   createdAt: string
   archivedAt: string | null
@@ -90,7 +93,7 @@ type PortalData = {
   photos?: PortalPhoto[]
 }
 
-type PortalPhoto = { id: string; originalName: string; createdAt: string; url: string | null; downloadUrl: string | null }
+type PortalPhoto = { id: string; originalName: string; createdAt: string; url: string | null; downloadUrl: string | null; thumbUrl?: string | null; thumbFallback?: string }
 
 // The client's view of where a job is up to.
 //
@@ -500,9 +503,7 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
             style={{ aspectRatio: '1', background: 'var(--media-bg, #060D1A)', padding: 0, border: 0, cursor: 'zoom-in' }}
             aria-label={`Open ${p.originalName}`}
           >
-            {/* Plain <img>: the client's own file on R2, not for the optimiser. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={p.url!} alt={p.originalName} loading="lazy" className="w-full h-full" style={{ objectFit: 'cover', display: 'block' }} />
+            <GalleryTile photo={p} />
           </button>
         ))}
       </div>
@@ -525,7 +526,9 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
           </div>
           <div className="flex-1 relative flex items-center justify-center px-2 pb-4" style={{ minHeight: 0 }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={current.url!} alt={current.originalName} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+            {/* The full-size file can take a while; the preview sits behind it
+                until it lands, so the screen is never empty. */}
+            <img key={current.id} src={current.url!} alt={current.originalName} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', backgroundImage: current.thumbUrl ? `url("${current.thumbUrl}")` : undefined, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }} />
             {photos.length > 1 && (
               <>
                 <button type="button" aria-label="Previous photo" onClick={(e) => { e.stopPropagation(); setOpen((open! - 1 + photos.length) % photos.length) }} className="absolute left-2 rounded-full p-2" style={{ background: 'rgba(0,0,0,0.5)', color: '#fff' }}>
@@ -540,6 +543,31 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
         </div>
       )}
     </>
+  )
+}
+
+// One grid tile. It shows the ~640px preview (lib/thumbs.ts), never the
+// delivered file: a tile per full-size camera JPEG is gigabytes for a shoot,
+// and a big set sat as empty squares while it downloaded. If the preview
+// isn't in R2 yet, the fallback route makes it; if that fails too, the
+// original. Absolutely positioned, because Safari can give a percentage
+// height inside an aspect-ratio button no height at all.
+function GalleryTile({ photo }: { photo: PortalPhoto }) {
+  const chain = [photo.thumbUrl, photo.thumbFallback, photo.url].filter((u): u is string => !!u)
+  const [step, setStep] = useState(0)
+  const src = chain[step]
+  if (!src) return null
+  // Plain <img>: the client's own file on R2, not for the optimiser.
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={photo.originalName}
+      loading="lazy"
+      decoding="async"
+      onError={() => setStep((i) => (i + 1 < chain.length ? i + 1 : i))}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    />
   )
 }
 
@@ -568,7 +596,7 @@ function PhotoSetCard({ photos, jobId, onApproveSet }: { photos: DeliveryFile[];
       </div>
 
       <div className="mb-3">
-        <PhotoGallery photos={photos.map((p) => ({ id: p.id, originalName: p.originalName, createdAt: p.createdAt, url: p.fileUrl, downloadUrl: p.downloadUrl }))} />
+        <PhotoGallery photos={photos.map((p) => ({ id: p.id, originalName: p.originalName, createdAt: p.createdAt, url: p.fileUrl, downloadUrl: p.downloadUrl, thumbUrl: p.thumbUrl, thumbFallback: p.thumbFallback }))} />
       </div>
 
       {notes.map((n) => (

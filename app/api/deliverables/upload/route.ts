@@ -2,7 +2,8 @@ import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
 import { signedUploadUrl, deleteObject } from '@/lib/r2'
 import { sendPortalDeliveryEmail } from '@/lib/email'
-import { NextRequest } from 'next/server'
+import { NextRequest, after } from 'next/server'
+import { isPhotoMime, makeThumb } from '@/lib/thumbs'
 
 // Step 1: client requests a presigned PUT URL and creates a pending DB row.
 // Step 2: client PUTs the file directly to R2 (bypasses this server — no size limit).
@@ -67,11 +68,18 @@ export async function PATCH(request: NextRequest) {
     .from('delivery_files')
     .update({ delivery_status: 'sent' })
     .eq('id', fileId)
-    .select('id, deliverable_id, original_name, version_label, delivery_status, created_at, file_url, personal_note')
+    .select('id, deliverable_id, original_name, version_label, delivery_status, created_at, file_url, personal_note, file_name, mime_type')
     .single()
 
   if (error) {
     return Response.json({ error: error.message }, { status: 500 })
+  }
+
+  // A photo's gallery preview, made once the response is on its way so the
+  // upload doesn't wait on it (lib/thumbs.ts). If it fails, the portal makes
+  // it on first view instead.
+  if (!announceOnly && record.file_name && isPhotoMime(record.mime_type, record.original_name)) {
+    after(() => makeThumb(record.file_name).catch((e) => console.error('[deliverables/upload thumb]', e)))
   }
 
   // Fire the client email + activity/notification records (best-effort; don't block the response on failure).
