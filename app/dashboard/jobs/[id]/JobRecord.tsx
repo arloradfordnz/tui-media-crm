@@ -143,6 +143,8 @@ export default function JobRecord({ job }: { job: JobData }) {
   const [uploadingFor, setUploadingFor] = useState<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadStage, setUploadStage] = useState<'idle' | 'preparing' | 'uploading' | 'finalising'>('idle')
+  // Which file of a multi-file upload is going up, for "2 of 5".
+  const [uploadIndex, setUploadIndex] = useState<{ n: number; total: number; name: string } | null>(null)
   type UploadedFile = { id: string; originalName: string; versionLabel: string; deliveryStatus: string; createdAt: string; fileUrl: string; personalNote: string | null }
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, UploadedFile[]>>(() => {
     const map: Record<string, UploadedFile[]> = {}
@@ -189,8 +191,42 @@ export default function JobRecord({ job }: { job: JobData }) {
     })
   }
 
-  async function handleFileUpload(deliverableId: string, file: File, versionLabel: string, notes: string) {
+  // Several files can be picked or dropped at once. They go up one at a time
+  // (often large videos, so parallel PUTs would only split the same
+  // bandwidth), and only the last one emails the client.
+  async function handleFileUpload(deliverableId: string, files: File[], versionLabel: string, notes: string) {
     setUploadingFor(deliverableId)
+    let failed = 0
+    let lastOk: string | null = null
+    let lastFileOk = false
+    for (let i = 0; i < files.length; i++) {
+      setUploadIndex({ n: i + 1, total: files.length, name: files[i].name })
+      const id = await uploadOneFile(deliverableId, files[i], versionLabel, notes, i === files.length - 1)
+      if (id) lastOk = id
+      else failed++
+      lastFileOk = !!id
+    }
+    // The last file failed but earlier ones landed: the client still gets
+    // their one email, for the last file that made it.
+    if (!lastFileOk && lastOk) {
+      fetch('/api/deliverables/upload', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileId: lastOk, notify: true }),
+      }).catch(() => {})
+    }
+    if (files.length > 1 && files.length > failed) {
+      const ok = files.length - failed
+      toast({ tone: 'success', title: `${ok} file${ok === 1 ? '' : 's'} uploaded` })
+    }
+    setUploadingFor(null)
+    setUploadStage('idle')
+    setUploadProgress(0)
+    setUploadIndex(null)
+  }
+
+  // Returns the new file's id, or null if it failed (after saying so).
+  async function uploadOneFile(deliverableId: string, file: File, versionLabel: string, notes: string, notify: boolean): Promise<string | null> {
     setUploadStage('preparing')
     setUploadProgress(0)
     let fileId: string | null = null
@@ -236,7 +272,7 @@ export default function JobRecord({ job }: { job: JobData }) {
       const doneRes = await fetch('/api/deliverables/upload', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileId }),
+        body: JSON.stringify({ fileId, notify }),
       })
       const done = await doneRes.json()
       if (!doneRes.ok || !done.file) throw new Error(done.error || 'Failed to finalise upload')
@@ -253,9 +289,10 @@ export default function JobRecord({ job }: { job: JobData }) {
           personalNote: done.file.personal_note,
         }],
       }))
+      return done.file.id as string
     } catch (e) {
       console.error('[upload]', e)
-      toast({ tone: 'error', title: 'Upload failed', detail: (e as Error).message })
+      toast({ tone: 'error', title: `${file.name} didn't upload`, detail: (e as Error).message })
       if (fileId) {
         fetch('/api/deliverables/upload', {
           method: 'DELETE',
@@ -263,10 +300,8 @@ export default function JobRecord({ job }: { job: JobData }) {
           body: JSON.stringify({ fileId }),
         }).catch(() => {})
       }
+      return null
     }
-    setUploadingFor(null)
-    setUploadStage('idle')
-    setUploadProgress(0)
   }
 
   async function handleStatusChange_file(fileId: string, deliverableId: string, newStatus: string) {
@@ -592,6 +627,7 @@ export default function JobRecord({ job }: { job: JobData }) {
                     uploading={uploadingFor === d.id}
                     progress={uploadingFor === d.id ? uploadProgress : 0}
                     stage={uploadingFor === d.id ? uploadStage : 'idle'}
+                    current={uploadingFor === d.id ? uploadIndex : null}
                     onUpload={handleFileUpload}
                   />
                 </div>
@@ -834,9 +870,18 @@ const VERSION_LABELS = [
   { value: 'raw_files', label: 'Raw Files' },
 ]
 
-function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUpload }: { deliverableId: string; uploading: boolean; progress: number; stage: 'idle' | 'preparing' | 'uploading' | 'finalising'; onUpload: (id: string, file: File, version: string, notes: string) => void }) {
+// One or many files: the picker and the drop zone both take several, and they
+// all go up with the same version and notes. It used to keep only files[0],
+// so picking ten headshots showed (and uploaded) one.
+function DeliverableUploadForm({ deliverableId, uploading, progress, stage, current, onUpload }: { deliverableId: string; uploading: boolean; progress: number; stage: 'idle' | 'preparing' | 'uploading' | 'finalising'; current: { n: number; total: number; name: string } | null; onUpload: (id: string, files: File[], version: string, notes: string) => void }) {
   const [expanded, setExpanded] = useState(false)
-  const [file, setFile] = useState<File | null>(null)
+  const [files, setFiles] = useState<File[]>([])
+  // Picking more adds to the list rather than replacing it, minus repeats.
+  function addFiles(list: FileList | null) {
+    if (!list?.length) return
+    const incoming = Array.from(list)
+    setFiles((prev) => [...prev, ...incoming.filter((f) => !prev.some((p) => p.name === f.name && p.size === f.size))])
+  }
   const [version, setVersion] = useState('first_cut')
   const [notes, setNotes] = useState('')
   const [dragging, setDragging] = useState(false)
@@ -856,20 +901,19 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUp
   const [wasUploading, setWasUploading] = useState(uploading)
   if (uploading !== wasUploading) {
     setWasUploading(uploading)
-    if (!uploading) { setFile(null); setNotes(''); setExpanded(false) }
+    if (!uploading) { setFiles([]); setNotes(''); setExpanded(false) }
   }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!file || uploading) return
-    onUpload(deliverableId, file, version, notes)
+    if (files.length === 0 || uploading) return
+    onUpload(deliverableId, files, version, notes)
   }
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setDragging(false)
-    const dropped = e.dataTransfer.files[0]
-    if (dropped) setFile(dropped)
+    addFiles(e.dataTransfer.files)
   }
 
   if (!expanded) {
@@ -890,7 +934,7 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUp
         onDrop={handleDrop}
         className="upload-drop"
         style={{
-          borderColor: dragging ? 'var(--accent)' : file ? 'var(--success)' : undefined,
+          borderColor: dragging ? 'var(--accent)' : files.length ? 'var(--success)' : undefined,
           background: dragging ? 'var(--accent-muted)' : undefined,
           cursor: 'pointer',
           minHeight: 72,
@@ -900,31 +944,40 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUp
           ref={inputRef}
           type="file"
           className="sr-only"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
+          multiple
+          onChange={(e) => { addFiles(e.target.files); e.target.value = '' }}
         />
-        {file ? (
-          <div className="flex items-center gap-2">
-            <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--success)' }} />
-            <span className="text-sm truncate" style={{ color: 'var(--text-primary)', maxWidth: 240 }}>{file.name}</span>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); setFile(null) }}
-              style={{ color: 'var(--text-tertiary)', marginLeft: 'auto' }}
-            >
-              <X className="w-4 h-4" />
-            </button>
+        {files.length > 0 ? (
+          <div className="flex flex-col gap-1.5 w-full items-center">
+            {files.map((f, i) => (
+              <div key={`${f.name}-${f.size}`} className="flex items-center gap-2">
+                <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--success)' }} />
+                <span className="text-sm truncate" style={{ color: 'var(--text-primary)', maxWidth: 240 }}>{f.name}</span>
+                {!uploading && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={(e) => { e.stopPropagation(); setFiles((prev) => prev.filter((_, j) => j !== i)) }}
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {!uploading && <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{files.length} file{files.length === 1 ? '' : 's'}. Click or drop to add more.</p>}
           </div>
         ) : (
           <div className="flex flex-col items-center gap-1 text-center pointer-events-none">
             <Upload className="w-5 h-5" style={{ color: 'var(--text-tertiary)' }} />
             <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
               {coarsePointer ? (
-                <span style={{ color: 'var(--accent)' }}>Choose a file</span>
+                <span style={{ color: 'var(--accent)' }}>Choose files</span>
               ) : (
-                <>Drop file here or <span style={{ color: 'var(--accent)' }}>browse</span></>
+                <>Drop files here or <span style={{ color: 'var(--accent)' }}>browse</span></>
               )}
             </p>
-            <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>Any file type</p>
+            <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>Any file type, as many as you like</p>
           </div>
         )}
       </div>
@@ -942,7 +995,8 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUp
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
             <span>
               {stage === 'preparing' && 'Preparing upload...'}
-              {stage === 'uploading' && `Uploading${file ? ` ${file.name}` : ''}`}
+              {current && current.total > 1 && `${current.n} of ${current.total}: `}
+              {stage === 'uploading' && `Uploading${current ? ` ${current.name}` : ''}`}
               {stage === 'finalising' && 'Finalising...'}
             </span>
             <span style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{progress}%</span>
@@ -960,10 +1014,10 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, onUp
         </div>
       )}
       <div className="flex gap-2">
-        <button type="submit" disabled={!file || uploading} className="btn-primary btn-sm">
-          <Upload className="w-3.5 h-3.5" /> {uploading ? 'Uploading...' : 'Upload'}
+        <button type="submit" disabled={files.length === 0 || uploading} className="btn-primary btn-sm">
+          <Upload className="w-3.5 h-3.5" /> {uploading ? 'Uploading...' : files.length > 1 ? `Upload ${files.length} files` : 'Upload'}
         </button>
-        <button type="button" disabled={uploading} onClick={() => { setExpanded(false); setFile(null) }} className="btn-secondary btn-sm">Cancel</button>
+        <button type="button" disabled={uploading} onClick={() => { setExpanded(false); setFiles([]) }} className="btn-secondary btn-sm">Cancel</button>
       </div>
     </form>
   )
