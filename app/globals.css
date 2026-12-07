@@ -1450,6 +1450,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .custom-select-trigger[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .custom-select-value { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A smaller trigger for dense lists (a deliverable's file rows). Desktop only:
+   on a phone the 44px touch target and 16px font in the mobile block stand. */
+@media (min-width: 769px) {
+  .custom-select-compact .custom-select-trigger { padding: 4px 8px 4px 10px; font-size: var(--t-sm); }
+}
 .custom-select-placeholder { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .custom-select-menu {
