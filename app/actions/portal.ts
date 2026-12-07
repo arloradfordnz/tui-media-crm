@@ -34,7 +34,16 @@ async function authorizeJob(admin: Admin, jobId: string, clientId: string) {
   return job
 }
 
-type ApprovalFile = { id: string; original_name: string; share_token: string; delivery_status: string }
+type ApprovalFile = { id: string; original_name: string; share_token: string; delivery_status: string; mime_type?: string | null }
+
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv)$/i
+const IMAGE_FILE = /\.(jpe?g|png|heic|heif|webp|gif|tiff?)$/i
+
+function fileKind(f: { original_name: string | null; mime_type?: string | null }): 'video' | 'photo' | 'file' {
+  if (f.mime_type?.startsWith('video/') || VIDEO_FILE.test(f.original_name || '')) return 'video'
+  if (f.mime_type?.startsWith('image/') || IMAGE_FILE.test(f.original_name || '')) return 'photo'
+  return 'file'
+}
 
 /**
  * Mark a delivered file approved and tell everyone who needs to know.
@@ -82,15 +91,18 @@ async function finishApproval(
     await Promise.all([
       clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId) : Promise.resolve(),
       sendAdminDeliveryApprovedEmail(clientRel.name, job.name, fileName, jobId, job.client_id),
-      // The marketing email carries one video's share link; a photo set has none.
-      client.marketing_email && !alreadyApproved && !batch
+      // One email per approval. A single file links straight to its download;
+      // a photo set links to a page listing every photo in it, so the set is
+      // one email, not one per photo.
+      client.marketing_email && !alreadyApproved
         ? sendApprovedVideoToMarketingEmail({
             to: client.marketing_email,
             clientName: clientRel.name,
             approverName: client.contact_person,
             jobName: job.name,
             fileName,
-            shareUrl: `${APP_URL}/api/share/${file.share_token}`,
+            shareUrl: `${APP_URL}/api/share/${file.share_token}${batch ? '?set=1' : ''}`,
+            kind: batch ? 'photos' : fileKind(file),
             clientId: job.client_id,
             jobId,
           })
@@ -121,7 +133,7 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
   // Make sure the file actually belongs to this job before touching it.
   const { data: file } = await admin
     .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, deliverables(job_id)')
+    .select('id, original_name, share_token, delivery_status, mime_type, deliverables(job_id)')
     .eq('id', deliveryFileId)
     .single()
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
@@ -148,7 +160,7 @@ export async function approveDeliveries(deliveryFileIds: string[], jobId: string
 
   const { data: files } = await admin
     .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, deliverables(job_id)')
+    .select('id, original_name, share_token, delivery_status, mime_type, deliverables(job_id)')
     .in('id', deliveryFileIds)
   const mine = (files ?? []).filter((f) => (f.deliverables as unknown as { job_id: string } | null)?.job_id === jobId)
   if (mine.length !== deliveryFileIds.length) return { error: 'Not authorised.' }
@@ -357,8 +369,6 @@ export async function markViewedMany(deliveryFileIds: string[], jobId: string, p
   ])
 }
 
-const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv)$/i
-
 // Returns { approved: true } when this download also approved the video, so the
 // portal can refresh the card.
 export async function markDownloaded(deliveryFileId: string, jobId: string, portalToken: string): Promise<{ approved?: boolean } | void> {
@@ -389,7 +399,7 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
   const awaitingDecision = file.delivery_status === 'sent' || file.delivery_status === 'viewed'
   const autoApprove = isVideo && awaitingDecision && !file.archived_at
   if (autoApprove) {
-    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status }, jobId, how: 'download' })
+    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type }, jobId, how: 'download' })
     revalidatePath('/portal/')
   }
 

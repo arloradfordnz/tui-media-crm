@@ -889,7 +889,7 @@ export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName
 // cut is often not the one who posts it (Sam at Johnson Residential), so the
 // finished file goes straight to whoever does, instead of waiting on a forward.
 export async function sendApprovedVideoToMarketingEmail({
-  to, clientName, approverName, jobName, fileName, shareUrl, clientId, jobId, brand,
+  to, clientName, approverName, jobName, fileName, shareUrl, kind = 'video', clientId, jobId, brand,
 }: {
   to: string
   clientName: string
@@ -897,17 +897,22 @@ export async function sendApprovedVideoToMarketingEmail({
   jobName: string
   fileName: string
   shareUrl: string
+  // What was approved, for the button: one video, one photo, a photo set
+  // (shareUrl then opens a page with every photo), or any other file.
+  kind?: 'video' | 'photo' | 'photos' | 'file'
   clientId?: string
   jobId?: string
   brand?: string | null
 }) {
   const who = approverName ? `${esc(approverName)} at ${esc(clientName)}` : esc(clientName)
   const subject = `Approved and ready to post — ${jobName}`
+  const plural = kind === 'photos'
+  const label = { video: 'Download the video', photo: 'Download the photo', photos: 'Download the photos', file: 'Download the file' }[kind]
   const html = (id: BrandIdentity) => wrapFor(id, `
     ${buildGreeting(undefined, id)}
-    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${who} has just approved <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>. It's final, so it's ready for you to download and share.</p>
+    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${who} has just approved <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>. ${plural ? "They're final, so they're" : "It's final, so it's"} ready for you to download and share.</p>
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">The link stays live for two months.</p>
-    ${button(shareUrl, 'Download the video')}
+    ${button(shareUrl, label)}
     ${plainLink(shareUrl)}
   `)
   await send({ to, subject, html, type: 'marketing_approved_video', clientId, jobId, brand })
