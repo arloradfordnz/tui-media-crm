@@ -45,21 +45,27 @@ type ApprovalFile = { id: string; original_name: string; share_token: string; de
  */
 async function finishApproval(
   admin: Admin,
-  { client, job, file, jobId, how }: {
+  { client, job, file, jobId, how, alsoIds, label }: {
     client: NonNullable<Awaited<ReturnType<typeof resolveClient>>>
     job: NonNullable<Awaited<ReturnType<typeof authorizeJob>>>
     file: ApprovalFile
     jobId: string
     how: 'client' | 'download'
+    // A photo set approved in one go: these ids are approved with `file`, and
+    // `label` ("12 photos") names them in the emails, so the set sends one
+    // round of emails rather than one per photo.
+    alsoIds?: string[]
+    label?: string
   },
 ) {
   const deliveryFileId = file.id
+  const batch = !!alsoIds?.length
   await admin.from('delivery_files').update({
     delivery_status: 'approved',
     approved_at: new Date().toISOString(),
-  }).eq('id', deliveryFileId)
+  }).in('id', [deliveryFileId, ...(alsoIds ?? [])])
 
-  const fileName = file.original_name || 'a delivery file'
+  const fileName = label || file.original_name || 'a delivery file'
   const clientRel = job.clients as unknown as { name: string; email: string | null }
 
   await Promise.all([
@@ -76,7 +82,8 @@ async function finishApproval(
     await Promise.all([
       clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId) : Promise.resolve(),
       sendAdminDeliveryApprovedEmail(clientRel.name, job.name, fileName, jobId, job.client_id),
-      client.marketing_email && !alreadyApproved
+      // The marketing email carries one video's share link; a photo set has none.
+      client.marketing_email && !alreadyApproved && !batch
         ? sendApprovedVideoToMarketingEmail({
             to: client.marketing_email,
             clientName: clientRel.name,
@@ -121,6 +128,40 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
   if (!file || fileJobId !== jobId) return { error: 'Not authorised.' }
 
   await finishApproval(admin, { client, job, file: { ...file, id: deliveryFileId }, jobId, how: 'client' })
+
+  revalidatePath('/portal/')
+  return { success: true }
+}
+
+// Approve a deliverable's photos together. The portal shows them as one
+// gallery with one Approve, so this approves every photo in the set that is
+// still awaiting a decision, with one round of emails.
+export async function approveDeliveries(deliveryFileIds: string[], jobId: string, portalToken: string) {
+  if (!deliveryFileIds.length) return { error: 'Nothing to approve.' }
+  const admin = createAdminClient()
+  if (!admin) return { error: 'Server misconfigured.' }
+
+  const client = await resolveClient(admin, portalToken)
+  if (!client) return { error: 'Not authorised.' }
+  const job = await authorizeJob(admin, jobId, client.id)
+  if (!job) return { error: 'Not authorised.' }
+
+  const { data: files } = await admin
+    .from('delivery_files')
+    .select('id, original_name, share_token, delivery_status, deliverables(job_id)')
+    .in('id', deliveryFileIds)
+  const mine = (files ?? []).filter((f) => (f.deliverables as unknown as { job_id: string } | null)?.job_id === jobId)
+  if (mine.length !== deliveryFileIds.length) return { error: 'Not authorised.' }
+  const waiting = mine.filter((f) => f.delivery_status === 'sent' || f.delivery_status === 'viewed')
+  if (!waiting.length) return { success: true }
+
+  const [first, ...rest] = waiting
+  await finishApproval(admin, {
+    client, job, jobId, how: 'client',
+    file: first,
+    alsoIds: rest.map((f) => f.id),
+    label: waiting.length === 1 ? first.original_name : `${waiting.length} photos`,
+  })
 
   revalidatePath('/portal/')
   return { success: true }
@@ -280,6 +321,39 @@ export async function markViewed(deliveryFileId: string, jobId: string, portalTo
     admin.from('delivery_files').update({ delivery_status: 'viewed', viewed_at: new Date().toISOString() }).eq('id', deliveryFileId),
     admin.from('notifications').insert({ title: 'Portal Viewed', message: `Client viewed delivery for "${job.name}"`, type: 'portal_viewed', job_id: jobId, client_id: job.client_id }),
     sendAdminDeliveryViewedEmail(clientRel?.name || 'Your client', job.name, file.original_name || 'a delivery file', jobId, job.client_id),
+  ])
+}
+
+// Every file of a job the client has just seen, in one call: one status
+// update, one notification and one email, where a file-at-a-time loop sent
+// Arlo an email per photo.
+export async function markViewedMany(deliveryFileIds: string[], jobId: string, portalToken: string) {
+  if (!deliveryFileIds.length) return
+  const admin = createAdminClient()
+  if (!admin) return
+
+  const client = await resolveClient(admin, portalToken)
+  if (!client) return
+  const job = await authorizeJob(admin, jobId, client.id)
+  if (!job) return
+
+  const { data: files } = await admin
+    .from('delivery_files')
+    .select('id, delivery_status, original_name, deliverables(job_id)')
+    .in('id', deliveryFileIds)
+  const fresh = (files ?? []).filter((f) =>
+    (f.deliverables as unknown as { job_id: string } | null)?.job_id === jobId && f.delivery_status === 'sent')
+  if (!fresh.length) return
+
+  // Don't mark as viewed or notify when the studio owner is the one viewing.
+  if (await isAdminViewing()) return
+
+  const clientRel = job.clients as unknown as { name: string } | null
+  const what = fresh.length === 1 ? (fresh[0].original_name || 'a delivery file') : `${fresh.length} files`
+  await Promise.all([
+    admin.from('delivery_files').update({ delivery_status: 'viewed', viewed_at: new Date().toISOString() }).in('id', fresh.map((f) => f.id)),
+    admin.from('notifications').insert({ title: 'Portal Viewed', message: `Client viewed delivery for "${job.name}"`, type: 'portal_viewed', job_id: jobId, client_id: job.client_id }),
+    sendAdminDeliveryViewedEmail(clientRel?.name || 'Your client', job.name, what, jobId, job.client_id),
   ])
 }
 
