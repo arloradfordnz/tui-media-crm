@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { deleteObject } from '@/lib/r2'
+import { thumbKey } from '@/lib/thumbs'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
 
 /**
@@ -103,6 +104,9 @@ export async function GET(req: NextRequest) {
   for (const f of targets) {
     try {
       await deleteObject(f.file_name)
+      // A photo's gallery preview goes with it (lib/thumbs.ts). Never made for
+      // most files, and S3 deletes of a missing key succeed.
+      await deleteObject(thumbKey(f.file_name)).catch(() => {})
       archived.push(f.id)
       freedBytes += f.size ?? 0
     } catch (e) {

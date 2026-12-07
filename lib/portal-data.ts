@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
+import { isPhotoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
 
 /**
@@ -161,6 +162,12 @@ export async function loadPortalData(client: PortalClient) {
             // that 404s. Both stay null and the card explains itself instead.
             fileUrl: f.archived_at ? null : await resolveFileUrl(f.file_name, f.file_url),
             downloadUrl: f.archived_at ? null : await resolveDownloadUrl(f.file_name, f.file_url, f.original_name),
+            // Photos get a small preview for the gallery grid (lib/thumbs.ts),
+            // and a route that makes one if it isn't there yet.
+            ...(!f.archived_at && f.file_name && !f.file_url && isPhotoMime(f.mime_type, f.original_name) ? {
+              thumbUrl: await signedThumbUrl(f.file_name).catch(() => null),
+              thumbFallback: thumbRouteUrl('d', f.id),
+            } : {}),
             mimeType: f.mime_type,
             versionLabel: f.version_label,
             deliveryStatus: f.delivery_status,
@@ -179,6 +186,8 @@ export async function loadPortalData(client: PortalClient) {
     createdAt: p.created_at as string,
     url: await resolveFileUrl(p.file_name, null),
     downloadUrl: await resolveDownloadUrl(p.file_name, null, p.original_name),
+    thumbUrl: await signedThumbUrl(p.file_name).catch(() => null),
+    thumbFallback: thumbRouteUrl('p', p.id),
   })))
 
   return {
