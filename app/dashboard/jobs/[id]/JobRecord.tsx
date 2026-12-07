@@ -144,7 +144,11 @@ export default function JobRecord({ job }: { job: JobData }) {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [uploadStage, setUploadStage] = useState<'idle' | 'preparing' | 'uploading' | 'finalising'>('idle')
   // Which file of a multi-file upload is going up, for "2 of 5".
-  const [uploadIndex, setUploadIndex] = useState<{ n: number; total: number; name: string } | null>(null)
+  const [uploadIndex, setUploadIndex] = useState<{ done: number; total: number; name: string } | null>(null)
+  // Deliverables whose long file list Arlo has opened. A batch of headshots
+  // is a dozen rows otherwise, so past FILES_SHOWN a deliverable shows one
+  // summary line until it is opened.
+  const [openFileLists, setOpenFileLists] = useState<Record<string, boolean>>({})
   type UploadedFile = { id: string; originalName: string; versionLabel: string; deliveryStatus: string; createdAt: string; fileUrl: string; personalNote: string | null }
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, UploadedFile[]>>(() => {
     const map: Record<string, UploadedFile[]> = {}
@@ -191,31 +195,63 @@ export default function JobRecord({ job }: { job: JobData }) {
     })
   }
 
-  // Several files can be picked or dropped at once. They go up one at a time
-  // (often large videos, so parallel PUTs would only split the same
-  // bandwidth), and only the last one emails the client.
+  // Several files can be picked or dropped at once. Four go up at a time:
+  // each file costs three round trips (start, PUT, finalise) before its bytes
+  // even matter, so one-by-one spent most of a batch of photos waiting on
+  // latency. The bar is ONE bar for the whole batch, weighted by bytes, so it
+  // starts at 0 and only moves forward instead of refilling for every file.
+  // Every file is finalised quietly and the client gets one email at the end.
   async function handleFileUpload(deliverableId: string, files: File[], versionLabel: string, notes: string) {
     setUploadingFor(deliverableId)
-    let failed = 0
-    let lastOk: string | null = null
-    let lastFileOk = false
-    for (let i = 0; i < files.length; i++) {
-      setUploadIndex({ n: i + 1, total: files.length, name: files[i].name })
-      const id = await uploadOneFile(deliverableId, files[i], versionLabel, notes, i === files.length - 1)
-      if (id) lastOk = id
-      else failed++
-      lastFileOk = !!id
+    setUploadStage('preparing')
+    setUploadProgress(0)
+    setUploadIndex({ done: 0, total: files.length, name: files[0]?.name ?? '' })
+
+    const totalBytes = files.reduce((sum, f) => sum + Math.max(f.size, 1), 0)
+    const loaded = new Map<number, number>()
+    let shown = 0
+    let frame = 0
+    const report = (i: number, bytes: number) => {
+      loaded.set(i, Math.max(loaded.get(i) ?? 0, bytes))
+      if (frame) return
+      // At most one re-render per frame, however many uploads are reporting.
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        let sum = 0
+        for (const v of loaded.values()) sum += v
+        const pct = Math.min(100, Math.floor((sum / totalBytes) * 100))
+        if (pct > shown) { shown = pct; setUploadProgress(pct) }
+      })
     }
-    // The last file failed but earlier ones landed: the client still gets
-    // their one email, for the last file that made it.
-    if (!lastFileOk && lastOk) {
+
+    const single = files.length === 1
+    let failed = 0
+    let done = 0
+    let lastOk: string | null = null
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => {
+      while (next < files.length) {
+        const i = next++
+        const id = await uploadOneFile(deliverableId, files[i], versionLabel, notes, single, (bytes) => report(i, bytes))
+        if (id) lastOk = id
+        else failed++
+        // A failed file still counts as finished for the bar.
+        report(i, Math.max(files[i].size, 1))
+        done++
+        setUploadIndex({ done, total: files.length, name: files[i].name })
+      }
+    }))
+    if (frame) cancelAnimationFrame(frame)
+
+    // One email (and one notification) for the whole batch.
+    if (!single && lastOk) {
       fetch('/api/deliverables/upload', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileId: lastOk, notify: true }),
+        body: JSON.stringify({ fileId: lastOk, notify: true, announceOnly: true }),
       }).catch(() => {})
     }
-    if (files.length > 1 && files.length > failed) {
+    if (!single && files.length > failed) {
       const ok = files.length - failed
       toast({ tone: 'success', title: `${ok} file${ok === 1 ? '' : 's'} uploaded` })
     }
@@ -226,9 +262,7 @@ export default function JobRecord({ job }: { job: JobData }) {
   }
 
   // Returns the new file's id, or null if it failed (after saying so).
-  async function uploadOneFile(deliverableId: string, file: File, versionLabel: string, notes: string, notify: boolean): Promise<string | null> {
-    setUploadStage('preparing')
-    setUploadProgress(0)
+  async function uploadOneFile(deliverableId: string, file: File, versionLabel: string, notes: string, notify: boolean, onBytes: (loaded: number) => void): Promise<string | null> {
     let fileId: string | null = null
     try {
       // Step 1: presigned URL + pending DB row.
@@ -255,7 +289,7 @@ export default function JobRecord({ job }: { job: JobData }) {
         xhr.open('PUT', init.uploadUrl)
         xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
         xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100))
+          onBytes(e.loaded)
         }
         xhr.onload = () => {
           if (xhr.status >= 200 && xhr.status < 300) resolve()
@@ -267,8 +301,6 @@ export default function JobRecord({ job }: { job: JobData }) {
       })
 
       // Step 3: finalise.
-      setUploadStage('finalising')
-      setUploadProgress(100)
       const doneRes = await fetch('/api/deliverables/upload', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -587,19 +619,50 @@ export default function JobRecord({ job }: { job: JobData }) {
                   {d.description && <p className="text-xs mb-3 ml-7" style={{ color: 'var(--text-secondary)' }}>{d.description}</p>}
 
                   {/* Uploaded files list */}
-                  {files.length > 0 && (
-                    <div className="ml-7 space-y-2 mb-3">
+                  {files.length > FILES_SHOWN && !openFileLists[d.id] && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenFileLists((o) => ({ ...o, [d.id]: true }))}
+                      className="ml-7 mb-3 flex items-center gap-3 p-3 rounded-lg text-left"
+                      style={{ background: 'var(--bg-elevated)', width: 'calc(100% - 1.75rem)' }}
+                    >
+                      <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                      <span className="text-sm flex-1 min-w-0 truncate" style={{ color: 'var(--text-primary)' }}>
+                        {files.length} files
+                        <span style={{ color: 'var(--text-tertiary)' }}> · {fileStatusSummary(files)}</span>
+                      </span>
+                      <span className="text-xs shrink-0" style={{ color: 'var(--accent)' }}>Show all</span>
+                    </button>
+                  )}
+                  {files.length > 0 && (files.length <= FILES_SHOWN || openFileLists[d.id]) && (
+                    <div className="ml-7 space-y-1 mb-3">
+                      {files.length > FILES_SHOWN && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenFileLists((o) => ({ ...o, [d.id]: false }))}
+                          className="text-xs"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Hide {files.length} files
+                        </button>
+                      )}
                       {files.map((f) => (
-                        <div key={f.id} className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-elevated)' }}>
+                        // One line per file: name, version, status, download. Two
+                        // lines each made a batch of photos a wall of rows.
+                        <div key={f.id} className="flex items-center gap-3 px-3 py-1.5 rounded-lg" style={{ background: 'var(--bg-elevated)' }}>
                           <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm truncate" style={{ color: 'var(--text-primary)' }}>{f.originalName}</p>
-                            <div className="flex items-center gap-2 mt-1">
+                          <div className="flex-1 min-w-0 flex items-center gap-3">
+                            <p className="text-sm truncate flex-1 min-w-0" style={{ color: 'var(--text-primary)' }} title={f.personalNote ? `${f.originalName}: ${f.personalNote}` : f.originalName}>
+                              {f.originalName}
+                              {f.personalNote && <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}> · {f.personalNote}</span>}
+                            </p>
+                            <div className="flex items-center gap-2 shrink-0">
                               <span className={`badge ${f.versionLabel === 'final_delivery' ? 'badge-success' : f.versionLabel === 'revised_cut' ? 'badge-warning' : f.versionLabel === 'raw_files' ? 'badge-muted' : 'badge-accent'}`}>
                                 {statusLabel(f.versionLabel)}
                               </span>
-                              <div style={{ minWidth: '120px' }}>
+                              <div style={{ minWidth: '110px' }}>
                                 <CustomSelect
+                                  className="custom-select-compact"
                                   value={f.deliveryStatus}
                                   onChange={(v) => handleStatusChange_file(f.id, d.id, v)}
                                   options={[
@@ -610,7 +673,6 @@ export default function JobRecord({ job }: { job: JobData }) {
                                   ]}
                                 />
                               </div>
-                              {f.personalNote && <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{f.personalNote}</span>}
                             </div>
                           </div>
                           <a href={f.fileUrl} download={f.originalName} className="btn-icon" title="Download">
@@ -873,7 +935,21 @@ const VERSION_LABELS = [
 // One or many files: the picker and the drop zone both take several, and they
 // all go up with the same version and notes. It used to keep only files[0],
 // so picking ten headshots showed (and uploaded) one.
-function DeliverableUploadForm({ deliverableId, uploading, progress, stage, current, onUpload }: { deliverableId: string; uploading: boolean; progress: number; stage: 'idle' | 'preparing' | 'uploading' | 'finalising'; current: { n: number; total: number; name: string } | null; onUpload: (id: string, files: File[], version: string, notes: string) => void }) {
+// More files than this on one deliverable collapse to a summary line.
+const FILES_SHOWN = 3
+
+// "10 sent, 2 viewed" for the collapsed line, in pipeline order.
+function fileStatusSummary(files: { deliveryStatus: string }[]) {
+  const order = ['not_sent', 'sent', 'viewed', 'approved']
+  const counts = new Map<string, number>()
+  for (const f of files) counts.set(f.deliveryStatus, (counts.get(f.deliveryStatus) ?? 0) + 1)
+  return [...counts.entries()]
+    .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+    .map(([status, n]) => `${n} ${statusLabel(status).toLowerCase()}`)
+    .join(', ')
+}
+
+function DeliverableUploadForm({ deliverableId, uploading, progress, stage, current, onUpload }: { deliverableId: string; uploading: boolean; progress: number; stage: 'idle' | 'preparing' | 'uploading' | 'finalising'; current: { done: number; total: number; name: string } | null; onUpload: (id: string, files: File[], version: string, notes: string) => void }) {
   const [expanded, setExpanded] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   // Picking more adds to the list rather than replacing it, minus repeats.
@@ -949,7 +1025,8 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, curr
         />
         {files.length > 0 ? (
           <div className="flex flex-col gap-1.5 w-full items-center">
-            {files.map((f, i) => (
+            {/* Past a few, the names go: a count says enough, and Clear starts over. */}
+            {files.slice(0, FILES_SHOWN).map((f, i) => (
               <div key={`${f.name}-${f.size}`} className="flex items-center gap-2">
                 <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--success)' }} />
                 <span className="text-sm truncate" style={{ color: 'var(--text-primary)', maxWidth: 240 }}>{f.name}</span>
@@ -965,6 +1042,14 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, curr
                 )}
               </div>
             ))}
+            {files.length > FILES_SHOWN && (
+              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                and {files.length - FILES_SHOWN} more
+                {!uploading && (
+                  <button type="button" onClick={(e) => { e.stopPropagation(); setFiles([]) }} className="ml-2 text-xs" style={{ color: 'var(--accent)' }}>Clear all</button>
+                )}
+              </p>
+            )}
             {!uploading && <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{files.length} file{files.length === 1 ? '' : 's'}. Click or drop to add more.</p>}
           </div>
         ) : (
@@ -993,11 +1078,14 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, curr
       {uploading && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span>
-              {stage === 'preparing' && 'Preparing upload...'}
-              {current && current.total > 1 && `${current.n} of ${current.total}: `}
-              {stage === 'uploading' && `Uploading${current ? ` ${current.name}` : ''}`}
-              {stage === 'finalising' && 'Finalising...'}
+            <span className="truncate">
+              {stage === 'preparing'
+                ? 'Starting upload...'
+                : progress >= 100
+                  ? 'Finishing...'
+                  : current && current.total > 1
+                    ? `Uploading ${current.total} files · ${current.done} done`
+                    : `Uploading${current ? ` ${current.name}` : ''}`}
             </span>
             <span style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{progress}%</span>
           </div>
@@ -1005,9 +1093,12 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, curr
             <div
               style={{
                 height: '100%',
-                width: `${stage === 'preparing' ? 2 : progress}%`,
+                width: `${progress}%`,
                 background: 'var(--accent)',
-                transition: 'width 150ms ease-out',
+                // Linear and a touch longer than the gap between updates, so the
+                // bar glides between them instead of stepping. No transition at
+                // 0, so a new upload starts empty rather than sliding back.
+                transition: progress === 0 ? 'none' : 'width 300ms linear',
               }}
             />
           </div>

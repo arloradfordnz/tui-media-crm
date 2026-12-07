@@ -51,9 +51,12 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   if (!(await getAuthUser())) return unauthorizedResponse()
   const supabase = await createServerSupabaseClient()
-  // notify: false for every file of a batch but the last, so a client sent ten
-  // headshots gets one email and Arlo one notification, not ten.
-  const { fileId, notify = true } = await request.json()
+  // notify: false for each file of a batch, so a client sent ten headshots
+  // gets one email and Arlo one notification, not ten.
+  // announceOnly: the batch's closing call, made for a file that was already
+  // finalised. It sends the email and notification without logging the file
+  // in the activity feed a second time.
+  const { fileId, notify = true, announceOnly = false } = await request.json()
 
   if (!fileId) {
     return Response.json({ error: 'fileId is required.' }, { status: 400 })
@@ -95,7 +98,7 @@ export async function PATCH(request: NextRequest) {
           await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id)
         }
 
-        await supabase.from('activities').insert({
+        if (!announceOnly) await supabase.from('activities').insert({
           action: 'delivery_sent',
           details: `Delivery "${record.original_name}" sent to client for "${job.name}"`,
           job_id: deliverable.job_id,
