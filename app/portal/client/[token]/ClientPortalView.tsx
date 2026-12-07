@@ -2,7 +2,7 @@
 
 import { createContext, useActionState, useContext, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { approveDelivery, markViewed, markDownloaded, requestDeliverableRevision, recordDocumentView } from '@/app/actions/portal'
+import { approveDelivery, approveDeliveries, markViewedMany, markDownloaded, requestDeliverableRevision, recordDocumentView } from '@/app/actions/portal'
 import { signDocumentByClient, submitDocumentFeedback } from '@/app/actions/documents'
 import DocumentSheet, { longDate } from '@/components/DocumentSheet'
 import { statusLabel, statusBadgeClass, formatDate, formatNZD, firstName } from '@/lib/format'
@@ -185,14 +185,10 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
 
   // Mark any 'sent' files as viewed once the client opens the portal.
   useEffect(() => {
+    // One call per job, so twelve new photos are one "viewed" email to Arlo.
     for (const job of data.jobs) {
-      for (const d of job.deliverables) {
-        for (const f of d.deliveryFiles) {
-          if (f.deliveryStatus === 'sent') {
-            markViewed(f.id, job.id, data.portalToken).catch(() => {})
-          }
-        }
-      }
+      const fresh = job.deliverables.flatMap((d) => d.deliveryFiles).filter((f) => f.deliveryStatus === 'sent').map((f) => f.id)
+      if (fresh.length) markViewedMany(fresh, job.id, data.portalToken).catch(() => {})
     }
   }, [data])
 
@@ -206,6 +202,19 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
       onConfirm: async () => {
         await approveDelivery(fileId, jobId, data.portalToken)
         // Re-fetch the server component data in place — no full page flash.
+        router.refresh()
+      },
+    })
+  }
+
+  // A deliverable's photos are signed off together, as the one set they are.
+  function handleApproveSet(fileIds: string[], jobId: string) {
+    setConfirm({
+      title: fileIds.length === 1 ? 'Approve this photo?' : `Approve these ${fileIds.length} photos?`,
+      body: 'This lets us know you are happy with them and the work is signed off. If you would like changes instead, use Request a revision.',
+      confirmLabel: 'Approve',
+      onConfirm: async () => {
+        await approveDeliveries(fileIds, jobId, data.portalToken)
         router.refresh()
       },
     })
@@ -314,9 +323,21 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
                         </div>
                         {d.description && <p className={ar ? 'text-sm' : 'text-xs'} style={{ color: 'var(--text-secondary)' }}>{d.description}</p>}
 
-                        {d.deliveryFiles.map((f) => (
-                          <FileCard key={f.id} file={f} jobId={job.id} portalToken={data.portalToken} onApprove={handleApprove} />
-                        ))}
+                        {/* Photos show as one gallery with one Approve; videos and
+                            everything else keep a card each. An archived photo
+                            has nothing to show, so it keeps its card and notice. */}
+                        {(() => {
+                          const photos = d.deliveryFiles.filter(isGalleryPhoto)
+                          const rest = d.deliveryFiles.filter((f) => !isGalleryPhoto(f))
+                          return (
+                            <>
+                              {photos.length > 0 && <PhotoSetCard photos={photos} jobId={job.id} onApproveSet={handleApproveSet} />}
+                              {rest.map((f) => (
+                                <FileCard key={f.id} file={f} jobId={job.id} portalToken={data.portalToken} onApprove={handleApprove} />
+                              ))}
+                            </>
+                          )
+                        })()}
 
                         {d.deliveryFiles.length === 0 && (
                           <p className={`${ar ? 'text-sm' : 'text-xs'} py-2`} style={{ color: 'var(--text-tertiary)' }}>Files will appear here once uploaded.</p>
@@ -469,7 +490,7 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
 
   return (
     <>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
         {photos.map((p, i) => (
           <button
             key={p.id}
@@ -519,6 +540,53 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
         </div>
       )}
     </>
+  )
+}
+
+function isGalleryPhoto(f: DeliveryFile) {
+  return !f.archivedAt && !!f.fileUrl && !f.fileUrl.includes('vimeo') && fileKind(f.mimeType, f.originalName) === 'image'
+}
+
+// A deliverable's photos as one set: a gallery that opens full screen (with
+// a Download on each), and one Approve for the lot. They used to arrive as a
+// full-width card per photo, each with its own Approve, like the videos.
+function PhotoSetCard({ photos, jobId, onApproveSet }: { photos: DeliveryFile[]; jobId: string; onApproveSet: (fileIds: string[], jobId: string) => void }) {
+  const brand = useContext(BrandCtx)
+  const waiting = photos.filter((p) => p.deliveryStatus === 'sent' || p.deliveryStatus === 'viewed')
+  const allApproved = photos.every((p) => p.deliveryStatus === 'approved')
+  const versions = [...new Set(photos.map((p) => p.versionLabel))]
+  const notes = [...new Set(photos.map((p) => p.personalNote).filter((n): n is string => !!n))]
+  const newest = photos.reduce((a, b) => (a.createdAt > b.createdAt ? a : b))
+  return (
+    <div className="box-inset-lg">
+      <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <KindIcon kind="image" />
+        <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{photos.length} photo{photos.length === 1 ? '' : 's'}</span>
+        {versions.map((v) => <span key={v} className={`badge ${statusBadgeClass(v)}`}>{statusLabel(v)}</span>)}
+        {allApproved && <span className={`badge ${statusBadgeClass('approved')}`}>{statusLabel('approved')}</span>}
+        <span className="text-xs ml-auto" style={{ color: 'var(--text-tertiary)' }}>{formatDate(newest.createdAt)}</span>
+      </div>
+
+      <div className="mb-3">
+        <PhotoGallery photos={photos.map((p) => ({ id: p.id, originalName: p.originalName, createdAt: p.createdAt, url: p.fileUrl, downloadUrl: p.downloadUrl }))} />
+      </div>
+
+      {notes.map((n) => (
+        <div key={n} className="p-3 rounded-lg mb-3" style={{ background: 'var(--bg-surface)' }}>
+          <p className="label mb-1">Note from {brand.shortName}</p>
+          <p className="text-sm" style={{ color: 'var(--text-primary)' }}>{n}</p>
+        </div>
+      ))}
+
+      <div className="flex gap-2 flex-wrap items-center">
+        <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>Tap a photo to see it full size and download it.</p>
+        {waiting.length > 0 && (
+          <button onClick={() => onApproveSet(waiting.map((p) => p.id), jobId)} className="btn-primary btn-sm ml-auto">
+            <Check className="w-3.5 h-3.5" /> {waiting.length === photos.length && photos.length > 1 ? 'Approve all' : 'Approve'}
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
