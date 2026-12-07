@@ -51,7 +51,9 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   if (!(await getAuthUser())) return unauthorizedResponse()
   const supabase = await createServerSupabaseClient()
-  const { fileId } = await request.json()
+  // notify: false for every file of a batch but the last, so a client sent ten
+  // headshots gets one email and Arlo one notification, not ten.
+  const { fileId, notify = true } = await request.json()
 
   if (!fileId) {
     return Response.json({ error: 'fileId is required.' }, { status: 400 })
@@ -89,7 +91,7 @@ export async function PATCH(request: NextRequest) {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
         const portalUrl = client.portal_token ? `${appUrl}/portal/client/${client.portal_token}` : null
 
-        if (client.email && portalUrl) {
+        if (notify && client.email && portalUrl) {
           await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id)
         }
 
@@ -99,7 +101,7 @@ export async function PATCH(request: NextRequest) {
           job_id: deliverable.job_id,
           client_id: job.client_id,
         })
-        await supabase.from('notifications').insert({
+        if (notify) await supabase.from('notifications').insert({
           title: 'Delivery Sent',
           message: `New file delivered to client for "${job.name}"`,
           type: 'delivery_sent',

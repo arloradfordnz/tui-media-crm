@@ -202,4 +202,5 @@
 // 3.56.4 — one activity line per Tui turn instead of one per bubble: "Thinking" changes in place to each step's name, goes back to Thinking between steps, and folds to one tick and step count for the whole turn when it finishes.
 // 3.56.5 — Tui no longer writes an opener ("Checking Xero.") before a tool on the dashboard, since the activity line names each step itself, and if one slips through the chat drops it instead of leaving it as its own message.
 // 3.56.6 — Adding several photos to a client's portal uploads all of them. iPhone HEIC photos were silently skipped in Chrome (it gives them no file type), so only the JPEGs went up; they are now converted to JPEG in the browser so they show on any device, and anything that isn't a photo is reported instead of quietly dropped.
-export const APP_VERSION = '3.56.6'
+// 3.56.7 — A job deliverable's Upload file takes several files at once, picked or dropped, and lists them before uploading. It used to keep only the first, so ten headshots went up as one. They upload one after another with an "N of M" line, and the client gets one email for the batch, not one per file.
+export const APP_VERSION = '3.56.7'
