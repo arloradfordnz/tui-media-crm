@@ -6,6 +6,9 @@ import { createServerSupabaseClient } from '@/lib/supabase'
 import { sendRevisionResponseEmail } from '@/lib/email'
 import { findDuplicateJobName, type DuplicateJobMatch } from '@/lib/job-naming'
 import { syncShootEvent, removeShootEvent } from '@/lib/job-calendar'
+import { after } from 'next/server'
+import { createAdminClient } from '@/lib/supabase-admin'
+import { addFirstLocation } from '@/lib/job-locations'
 
 export async function createJob(
   prevState: { error?: string; duplicate?: DuplicateJobMatch } | undefined,
@@ -87,6 +90,24 @@ export async function createJob(
   }).select('id').single()
 
   if (error || !job) return { error: error?.message || 'Failed to create job.' }
+
+  // The first shoot location, with its return km for the mileage log. A maps
+  // lookup is a second or so, so it runs after the redirect rather than
+  // holding up "the new job took a while to show up".
+  if (shootLocation?.trim()) {
+    const pick = {
+      id: (formData.get('shootLocationPlaceId') as string) || null,
+      main: (formData.get('shootLocationMain') as string) || '',
+      secondary: (formData.get('shootLocationSecondary') as string) || '',
+      text: shootLocation.trim(),
+    }
+    const session = (formData.get('shootLocationSession') as string) || undefined
+    const jobId = job.id
+    after(async () => {
+      const db = createAdminClient()
+      if (db) await addFirstLocation(db, jobId, pick, session, shootDate || null).catch((e) => console.error('[jobs] first location failed', e))
+    })
+  }
 
   if (parsedTasks) {
     if (parsedTasks.length > 0) {
@@ -188,7 +209,10 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
   await supabase.from('jobs').update({
     name,
     shoot_date: shootDate ? new Date(shootDate).toISOString() : null,
-    shoot_location: shootLocation || null,
+    // The job page edits locations in its own Shoot locations card (which
+    // keeps shoot_location equal to the first one), so this form no longer
+    // sends the field. Absent must mean "leave it", not "clear it".
+    ...(formData.has('shootLocation') ? { shoot_location: shootLocation || null } : {}),
     quote_value: quoteValue ? parseFloat(quoteValue) : null,
     expected_amount: expectedAmount ? parseFloat(expectedAmount) : null,
     expected_payment_date: expectedPaymentDate || null,
