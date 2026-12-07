@@ -525,9 +525,9 @@ function PhotoGallery({ photos }: { photos: PortalPhoto[] }) {
             </button>
           </div>
           <div className="flex-1 relative flex items-center justify-center px-2 pb-4" style={{ minHeight: 0 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             {/* The full-size file can take a while; the preview sits behind it
                 until it lands, so the screen is never empty. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img key={current.id} src={current.url!} alt={current.originalName} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', backgroundImage: current.thumbUrl ? `url("${current.thumbUrl}")` : undefined, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }} />
             {photos.length > 1 && (
               <>
