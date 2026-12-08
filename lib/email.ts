@@ -1238,3 +1238,39 @@ export async function sendClientPasswordResetEmail({
     ),
   })
 }
+
+// ── Planning boards ──────────────────────────────────────────────────────
+
+// Arlo put a storyboard or a month of ideas on the client's portal.
+export async function sendPlanSharedEmail(to: string, clientName: string, boardTitle: string, kind: 'film' | 'ideas', portalUrl: string, clientId?: string, jobId?: string, brand?: string | null) {
+  const subject = kind === 'ideas' ? `Your content ideas for ${boardTitle}` : `Your storyboard for ${boardTitle}`
+  const html = (id: BrandIdentity) => wrapFor(id, `
+    ${buildGreeting(clientName, id)}
+    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${kind === 'ideas'
+      ? `The ideas for <span style="color:${C.ink};">${esc(boardTitle)}</span> are up in your portal. Have a look, approve the ones you like and leave a comment on any you'd change.`
+      : `The plan for <span style="color:${C.ink};">${esc(boardTitle)}</span> is up in your portal: the look, the shots and the script. Have a look and approve it, or leave a comment on anything you'd change.`}</p>
+    ${button(portalUrl, kind === 'ideas' ? 'See the ideas' : 'See the storyboard')}
+    ${plainLink(portalUrl)}
+  `)
+  await send({ to, subject, html, type: 'plan_shared', clientId, jobId, brand })
+}
+
+// A client approved a board or an idea, or left a comment on one.
+export async function sendAdminPlanActivityEmail({ clientName, boardTitle, boardId, what, comment, jobId, clientId }: {
+  clientName: string
+  boardTitle: string
+  boardId: string
+  what: string
+  comment?: string | null
+  jobId?: string
+  clientId?: string
+}) {
+  const subject = `${clientName} ${what} — ${boardTitle}`
+  const html = wrap(`
+    ${heading('Kia ora Arlo,')}
+    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> ${esc(what)} on <span style="color:${C.ink};">${esc(boardTitle)}</span>.</p>
+    ${comment ? quote('What they said', esc(comment)) : ''}
+    ${button(`${APP_URL}/dashboard/planning/${boardId}`, 'Open the board')}
+  `)
+  await send({ to: ADMIN_INBOX, subject, html, type: 'admin_plan_activity', clientId, jobId })
+}

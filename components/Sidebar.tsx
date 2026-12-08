@@ -16,6 +16,7 @@ import {
   Repeat,
   Bot,
   Inbox,
+  PenTool,
   X,
 } from 'lucide-react'
 
@@ -24,6 +25,7 @@ const mainNav = [
   { href: '/dashboard/clients', label: 'Clients', icon: Users },
   { href: '/dashboard/leads', label: 'Leads', icon: Inbox },
   { href: '/dashboard/jobs', label: 'Jobs', icon: Briefcase },
+  { href: '/dashboard/planning', label: 'Planning', icon: PenTool },
   { href: '/dashboard/calendar', label: 'Calendar', icon: Calendar },
 ]
 

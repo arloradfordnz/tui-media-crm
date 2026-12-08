@@ -16,6 +16,7 @@ import JobTimeTracker, { type TimeEntry } from './JobTimeTracker'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import Field from '@/components/Field'
 import ShootLocations from './ShootLocations'
+import PlanButton from './PlanButton'
 import type { JobLocation } from '@/app/actions/job-locations'
 
 const JOB_STATUSES = ['enquiry', 'booked', 'editing', 'review', 'live', 'delivered', 'handed_over', 'archived']
@@ -86,6 +87,7 @@ function phasesPresent(tasks: Task[]): string[] {
 type Task = { id: string; phase: string; title: string; completed: boolean }
 
 type JobData = {
+  planBoardId: string | null
   id: string
   name: string
   jobType: string | null
@@ -420,6 +422,7 @@ export default function JobRecord({ job }: { job: JobData }) {
           </div>
         </div>
         <div className="flex items-center gap-3">
+          <PlanButton jobId={job.id} boardId={job.planBoardId} />
           {job.quoteValue && <span className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>{formatNZD(job.quoteValue)}</span>}
           <div style={{ minWidth: '160px' }}>
             <CustomSelect
