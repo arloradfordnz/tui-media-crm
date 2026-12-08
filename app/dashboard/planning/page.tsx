@@ -3,7 +3,7 @@ import type { Metadata } from 'next'
 import { Clapperboard, Lightbulb, PenTool } from 'lucide-react'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { formatDate, stripJobPrefix } from '@/lib/format'
-import { normaliseDoc, shotsInOrder, ideasInOrder, runningTime, formatDuration } from '@/lib/planning'
+import { normaliseDoc, shotsInOrder, ideasInOrder } from '@/lib/planning'
 import NewBoard from './NewBoard'
 import './planning.css'
 
@@ -52,7 +52,7 @@ export default async function PlanningPage() {
         <div className="empty-state card">
           <PenTool className="w-10 h-10 empty-icon" />
           <p className="empty-title">No boards yet</p>
-          <p className="empty-description">Start one for a job: a moodboard, storyboard, script and shot list for a film, or a month of ideas for a social client.</p>
+          <p className="empty-description">Start one for a job: a moodboard and the shots for a film, or a month of ideas for a social client.</p>
         </div>
       ) : (
         <div className="pl-board-grid">
@@ -76,7 +76,7 @@ export default async function PlanningPage() {
                 <div className="pl-board-card-meta">
                   {b.kind === 'ideas'
                     ? <>{ideas.length} idea{ideas.length === 1 ? '' : 's'}{approvedIdeas ? ` · ${approvedIdeas} approved` : ''}</>
-                    : <>{shots.length} shot{shots.length === 1 ? '' : 's'} · {formatDuration(runningTime(doc))}{done ? ` · ${done} shot` : ''}</>}
+                    : <>{shots.length} shot{shots.length === 1 ? '' : 's'}{done ? ` · ${done} done` : ''}</>}
                   <span>Edited {formatDate(b.updated_at as string)}</span>
                 </div>
               </Link>

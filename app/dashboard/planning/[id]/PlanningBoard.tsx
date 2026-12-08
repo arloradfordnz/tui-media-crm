@@ -10,21 +10,20 @@ import {
 import {
   type PlanDoc, type PlanItem, type ShotItem, type IdeaItem, type IdeaStatus,
   blankShot, blankIdea, newId, tidyLayout, NOTE_COLORS, FRAME_COLORS, providerOf, startFromUrl, shotNumbers,
-  shotsInOrder, ideasInOrder, formatDuration, runningTime, SHOT_W, SHOT_H, IDEA_W, IDEA_H, SHOT_SIZES, MOVEMENTS, IDEA_FORMATS,
+  shotsInOrder, ideasInOrder, SHOT_W, SHOT_H, IDEA_W, IDEA_H, IDEA_FORMATS,
 } from '@/lib/planning'
 import { useToast } from '@/components/Toast'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import PlanCanvas, { GRID, type Camera, type UpdateFn } from './PlanCanvas'
 import CardDetails from './CardDetails'
-import ScriptView from './ScriptView'
 import ShotListView from './ShotListView'
 import IdeasView from './IdeasView'
 import CommentThread from './CommentThread'
 import { uploadBoardImage, isImageFile, extractPalette, type BoardAsset } from '../upload'
 import type { BoardData, PlanComment } from './types'
 
-type View = 'canvas' | 'script' | 'shots' | 'ideas'
+type View = 'canvas' | 'shots' | 'ideas'
 type SaveState = 'saved' | 'saving' | 'error' | 'conflict'
 
 const isTyping = (el: Element | null) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el as HTMLElement).isContentEditable)
@@ -510,7 +509,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
   function askDeleteBoard() {
     setConfirm({
       title: 'Delete this board?',
-      body: 'Every card, the script, the shot list and the images on it go. If it is on the client\'s portal it comes off.',
+      body: 'Every card and image on it goes. If it is on the client\'s portal it comes off.',
       confirmLabel: 'Delete board',
       destructive: true,
       onConfirm: async () => {
@@ -542,7 +541,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
 
   // The draft lands in its own frame to the right of the board, so nothing
   // already there moves, and it's one undo to take it all back.
-  function applyDraft(json: { shots?: Partial<ShotItem & { duration: number }>[]; script?: { visual: string; audio: string; shots?: number[] }[]; ideas?: Partial<IdeaItem>[] }) {
+  function applyDraft(json: { shots?: Partial<ShotItem>[]; ideas?: Partial<IdeaItem>[] }) {
     const items = docRef.current.items
     const x0 = items.length ? Math.max(...items.map((i) => i.x + i.w)) + 120 : 0
     const y0 = items.length ? Math.min(...items.map((i) => i.y)) : 0
@@ -563,14 +562,10 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
       const start = Math.max(-1, ...shotsInOrder(docRef.current).map((s) => s.order)) + 1
       const rows = Math.ceil(list.length / perRow)
       out.push({ id: newId(), type: 'frame', label: "Tui's draft", color: FRAME_COLORS[4], x: x0, y: y0, w: Math.min(list.length, perRow) * (SHOT_W + 30) + 50, h: rows * (SHOT_H + 30) + 90, z: 0 })
-      const sizes = SHOT_SIZES.map((s) => s.value)
-      const shots = list.map((s, i) => blankShot(start + i, x0 + 40 + (i % perRow) * (SHOT_W + 30), y0 + 70 + Math.floor(i / perRow) * (SHOT_H + 30), z++, {
-        title: String(s.title ?? ''), shotSize: sizes.includes(String(s.shotSize)) ? String(s.shotSize) : 'MS', movement: MOVEMENTS.includes(String(s.movement)) ? String(s.movement) : 'Static',
-        lens: String(s.lens ?? ''), duration: Math.max(1, Math.round(Number(s.duration) || 3)), audio: String(s.audio ?? ''), location: String(s.location ?? ''), notes: String(s.notes ?? ''),
-      }))
-      out.push(...shots)
-      const script = (json.script ?? []).map((r) => ({ id: newId(), visual: String(r.visual ?? ''), audio: String(r.audio ?? ''), shotIds: (r.shots ?? []).map((n) => shots[n - 1]?.id).filter(Boolean) as string[] }))
-      update((d) => ({ ...d, items: [...d.items, ...out], script: [...d.script, ...script] }))
+      out.push(...list.map((s, i) => blankShot(start + i, x0 + 40 + (i % perRow) * (SHOT_W + 30), y0 + 70 + Math.floor(i / perRow) * (SHOT_H + 30), z++, {
+        title: String(s.title ?? ''), location: String(s.location ?? ''), notes: String(s.notes ?? ''),
+      })))
+      update((d) => ({ ...d, items: [...d.items, ...out] }))
     }
     toast({ tone: 'success', title: board.kind === 'ideas' ? `${out.length - 1} ideas added` : `${out.length - 1} shots added`, detail: 'In a new frame on the right. ⌘Z takes it back.' })
     if (activeView === 'canvas') setTimeout(fit, 50)
@@ -581,7 +576,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
   const canRedo = histLen.future > 0
   const views: { id: View; label: string }[] = board.kind === 'ideas'
     ? [{ id: 'canvas', label: 'Board' }, { id: 'ideas', label: 'Ideas' }]
-    : [{ id: 'canvas', label: 'Canvas' }, { id: 'script', label: 'Script' }, { id: 'shots', label: 'Shot list' }]
+    : [{ id: 'canvas', label: 'Canvas' }, { id: 'shots', label: 'Shots' }]
 
   return (
     <div className="pl-root">
@@ -597,7 +592,6 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
           ))}
         </nav>
         <div className="pl-top-right">
-          {board.kind === 'film' && <span className="pl-runtime-chip" title="Running time">{formatDuration(runningTime(doc))}</span>}
           <SaveBadge state={saveState} />
           <button type="button" className={`pl-btn${panel === 'draft' ? ' is-on' : ''}`} onClick={() => setPanel(panel === 'draft' ? null : 'draft')}><Sparkles className="w-4 h-4" /><span className="pl-hide-sm">Draft with Tui</span></button>
           <button type="button" className={`pl-btn${panel === 'client' ? ' is-on' : ''}`} onClick={() => setPanel(panel === 'client' ? null : 'client')}>
@@ -665,7 +659,6 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
               )}
             </>
           )}
-          {activeView === 'script' && <ScriptView doc={doc} update={update} numbers={numbers} onSelectShot={(id) => setSelected([id])} />}
           {activeView === 'shots' && (
             <ShotListView doc={doc} update={update} assets={assets} shotDone={shotDone} onToggleDone={toggleDone} numbers={numbers}
               onSelect={(id) => setSelected(selected[0] === id ? [] : [id])} selectedId={selected.length === 1 ? selected[0] : null} onAddShot={addShot}
@@ -691,8 +684,8 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
                 <>
                   <p className="pl-hint">
                     {sharedAt
-                      ? <>On {board.client.name}&apos;s portal since {new Date(sharedAt).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short' })}. They see a read-only version{board.kind === 'ideas' ? ' and can approve or comment on each idea.' : ': the storyboard, moodboard and script, with Approve and comments.'}</>
-                      : <>Not on {board.client.name}&apos;s portal. Sharing shows them a read-only version{board.kind === 'ideas' ? ' where they can approve or comment on each idea.' : ' (storyboard, moodboard and script) to approve or comment on.'}</>}
+                      ? <>On {board.client.name}&apos;s portal since {new Date(sharedAt).toLocaleDateString('en-NZ', { day: 'numeric', month: 'short' })}. They see a read-only version{board.kind === 'ideas' ? ' and can approve or comment on each idea.' : ': the storyboard and moodboard, with Approve and comments.'}</>
+                      : <>Not on {board.client.name}&apos;s portal. Sharing shows them a read-only version{board.kind === 'ideas' ? ' where they can approve or comment on each idea.' : ' (storyboard and moodboard) to approve or comment on.'}</>}
                   </p>
                   {approval && (
                     <div className={`pl-approval is-${approval}`}>
@@ -738,7 +731,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
             <div className="pl-insp-body">
               <p className="pl-hint">{board.kind === 'ideas'
                 ? 'Paste anything about this month: what they want to push, what is on, what worked last month. Tui adds six to eight idea cards in a new frame.'
-                : 'Paste the brief or your call notes. Tui writes a first-draft script and the shot cards to cover it, in a new frame. The job notes and deliverables are included already.'}</p>
+                : 'Paste the brief or your call notes. Tui suggests the shots worth getting as cards in a new frame. The job notes and deliverables are included already.'}</p>
               <textarea className="pl-input" rows={10} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder={board.kind === 'ideas' ? 'They have two renos finishing this month…' : '90 second brand film for…'} />
               <button type="button" className="pl-btn is-primary" disabled={drafting} onClick={draft}>
                 {drafting ? <><Loader2 className="w-4 h-4 animate-spin" /> Writing…</> : <><Sparkles className="w-4 h-4" /> Write the draft</>}

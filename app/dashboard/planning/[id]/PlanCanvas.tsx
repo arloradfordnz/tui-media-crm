@@ -11,18 +11,18 @@ import type { BoardAsset } from '../upload'
 //
 // Built here rather than on tldraw or Excalidraw. tldraw's licence for a
 // business app is quote-only, and Excalidraw's shapes are drawings: neither
-// knows a shot card is a row in a shot list. What a moodboard needs is a
+// knows a shot card is a row in the Shots checklist. What a moodboard needs is a
 // pan-and-zoom surface of cards, which is a few hundred lines of pointer
 // handling, so the cards stay ordinary React reading the same document the
-// script and shot list do.
+// Shots list does.
 //
 // Everything is edited where it sits: click a note, a card's title, a frame's
 // label or an image's caption and type. A small bar above the selected card has
 // its colours, picture and delete. There is no side panel on the canvas.
 //
 //   drag a card              move it (a frame carries what's inside it)
-//   space + drag, anywhere   pan (so does dragging empty background)
-//   Shift-drag background    select a group
+//   drag empty space         select a group (a finger pans instead)
+//   space + drag, anywhere   pan; so do scroll, middle-drag and two fingers
 //   scroll / pinch           pan / zoom; Ctrl or Cmd + scroll zooms
 //   double-click background  a new note
 
@@ -201,7 +201,10 @@ export default function PlanCanvas(props: Props) {
       return
     }
 
-    if (e.shiftKey) {
+    // With a mouse or pen, dragging empty space draws a selection box. A finger
+    // pans instead, since a phone has no space bar or scroll wheel.
+    if (e.pointerType !== 'touch') {
+      if (props.editingId) props.setEditingId(null)
       gesture.current = { mode: 'marquee', x0: w.x, y0: w.y }
       setMarquee({ x: w.x, y: w.y, w: 0, h: 0 })
       return
@@ -297,6 +300,8 @@ export default function PlanCanvas(props: Props) {
       setSelected([])
       props.setEditingId(null)
     } else if (g.mode === 'marquee') {
+      // A click on empty space, rather than a drag: clear the selection.
+      if (!marquee || (marquee.w * camera.zoom < 4 && marquee.h * camera.zoom < 4)) setSelected([])
       setMarquee(null)
     }
   }
@@ -521,8 +526,8 @@ const ItemView = memo(function ItemView({ item, asset, selected, showHandle, edi
   )
 })
 
-// On the canvas a shot is just a picture and a line about it. Its size, lens,
-// movement and the rest live in the shot list, for when it's time for them.
+// On the canvas a shot is just a picture and a line about it. Its location
+// and notes open under its row in the Shots list.
 function ShotCard({ shot, asset, number, done, comments, editing, field }: { shot: ShotItem; asset?: BoardAsset; number: number; done: boolean; comments: number; editing: boolean; field: FieldFn }) {
   return (
     <>

@@ -1,15 +1,15 @@
 /**
  * Planning boards: the shape of a board's document, the templates a new board
- * starts from, and the sums the script and shot list views share.
+ * starts from, and the helpers the editor and the portal share.
  *
  * Pure data and functions, no imports: used by the editor in the browser, the
  * API routes, and the client portal.
  *
  * A board is one document (`plan_boards.doc`). Everything on the canvas is an
- * item with a position and size; shots and ideas are items too, so the script
- * view, the shot list and the portal all read the same cards the canvas shows.
- * Edit a shot's length on the canvas and the script's running time moves with
- * it, because there is only one shot.
+ * item with a position and size; shots and ideas are items too, so the Shots
+ * checklist and the portal read the same cards the canvas shows. (Shots still
+ * carry size, lens, movement and length, and the doc a script, from the first
+ * version; nothing edits them now, so a board stays simple.)
  */
 
 export type BoardKind = 'film' | 'ideas'

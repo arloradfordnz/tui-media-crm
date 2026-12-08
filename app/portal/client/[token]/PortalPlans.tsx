@@ -53,7 +53,7 @@ function FilmPlan({ plan, portalToken, ownerName }: { plan: PortalPlan; portalTo
       <header className="pp-head">
         <div>
           <h3 className="pp-title">{plan.title}</h3>
-          <p className="pp-sub">{plan.shots.length} shot{plan.shots.length === 1 ? '' : 's'}{plan.runningTime ? ` · about ${formatDuration(plan.runningTime)} long` : ''}</p>
+          <p className="pp-sub">{plan.shots.length} shot{plan.shots.length === 1 ? '' : 's'}</p>
         </div>
         <Status approval={approval} at={plan.approvedAt} />
       </header>
@@ -73,8 +73,7 @@ function FilmPlan({ plan, portalToken, ownerName }: { plan: PortalPlan; portalTo
                 <span className="pp-shot-no">{s.number}</span>
               </div>
               <div className="pp-shot-body">
-                <div className="pp-shot-title">{s.title || s.size}</div>
-                <div className="pp-shot-meta">{[s.size, s.movement, formatDuration(s.duration)].filter(Boolean).join(' · ')}</div>
+                <div className="pp-shot-title">{s.title || `Shot ${s.number}`}</div>
                 {s.audio && <div className="pp-shot-audio">♪ {s.audio}</div>}
                 {s.location && <div className="pp-shot-meta">{s.location}</div>}
               </div>

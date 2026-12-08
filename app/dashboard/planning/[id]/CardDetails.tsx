@@ -4,16 +4,15 @@
 import { useId, useRef, useState } from 'react'
 import { ImageIcon, Upload } from 'lucide-react'
 import type { PlanItem, ShotItem, IdeaItem, PlanComment } from './types'
-import { SHOT_SIZES, MOVEMENTS, IDEA_FORMATS, formatDuration, parseDuration } from '@/lib/planning'
+import { IDEA_FORMATS } from '@/lib/planning'
 import type { BoardAsset } from '../upload'
 import type { UpdateFn } from './PlanCanvas'
 import CommentThread from './CommentThread'
 
-// The full details of a shot or an idea: size, lens, movement, length,
-// audio, location and notes for a shot; format, hook and reference for an
-// idea; and the client's comments. These open under a row in the shot list or
-// the ideas list. The canvas keeps only a picture and a line, so throwing
-// ideas around there never means filling in a form.
+// The details of a shot or an idea, opened under its row in the Shots or Ideas
+// list: picture, location and notes for a shot; format, hook and reference for
+// an idea; and the client's comments. The canvas keeps only a picture and a
+// line, so throwing ideas around there never means filling in a form.
 
 type Props = {
   item: ShotItem | IdeaItem
@@ -42,15 +41,8 @@ export default function CardDetails({ item, assets, update, onUploadFor, locatio
 function ShotFields({ shot, assets, set, onUpload, locations }: { shot: ShotItem; assets: Record<string, BoardAsset>; set: (k: string, v: unknown, c?: boolean) => void; onUpload: (f: File) => void; locations: string[] }) {
   return (
     <>
-      <FramePicker assetUrl={shot.frameAssetId ? assets[shot.frameAssetId]?.url ?? null : null} assets={assets} onPick={(id) => set('frameAssetId', id, false)} onUpload={onUpload} />
+      <FramePicker label="Picture" assetUrl={shot.frameAssetId ? assets[shot.frameAssetId]?.url ?? null : null} assets={assets} onPick={(id) => set('frameAssetId', id, false)} onUpload={onUpload} />
       <Input label="What's in it" value={shot.title} onChange={(v) => set('title', v)} />
-      <div className="pl-grid2">
-        <Select label="Shot size" value={shot.shotSize} options={SHOT_SIZES.map((s) => ({ value: s.value, label: `${s.value} · ${s.label}` }))} onChange={(v) => set('shotSize', v, false)} />
-        <Select label="Movement" value={shot.movement} options={MOVEMENTS.map((m) => ({ value: m, label: m }))} onChange={(v) => set('movement', v, false)} />
-        <Input label="Lens" value={shot.lens} placeholder="35mm" onChange={(v) => set('lens', v)} />
-        <DurationInput label="Length" value={shot.duration} onChange={(s) => set('duration', s)} />
-      </div>
-      <Input label="Audio / voiceover" value={shot.audio} onChange={(v) => set('audio', v)} />
       <Input label="Location" value={shot.location} onChange={(v) => set('location', v)} list={locations} />
       <Area label="Notes" value={shot.notes} onChange={(v) => set('notes', v)} rows={3} />
     </>
@@ -129,21 +121,3 @@ function Select({ label, value, options, onChange }: { label: string; value: str
   )
 }
 
-// Typed as "1:20", "80" or "1m 20s"; shown back as m:ss once you leave it.
-export function DurationInput({ label, value, onChange, hint }: { label: string; value: number; onChange: (s: number) => void; hint?: string }) {
-  const [text, setText] = useState<string | null>(null)
-  return (
-    <label className="pl-field">
-      <span className="pl-label">{label}</span>
-      <input
-        className="pl-input"
-        inputMode="numeric"
-        value={text ?? formatDuration(value)}
-        onFocus={(e) => { setText(formatDuration(value)); e.target.select() }}
-        onChange={(e) => { setText(e.target.value); const s = parseDuration(e.target.value); if (s !== null) onChange(s) }}
-        onBlur={() => setText(null)}
-      />
-      {hint && <span className="pl-hint">{hint}</span>}
-    </label>
-  )
-}

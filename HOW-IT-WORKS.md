@@ -154,7 +154,7 @@ month of ideas for a social client. **Planning** in the menu lists every board;
 **Plan** on a job opens its board, or starts one from the template that suits
 the job (brand film, wedding, testimonial, monthly ideas, or blank).
 
-**Three views of one board.**
+**Two views of one board.**
 
 - **Canvas.** Somewhere to chuck ideas down without worrying about order.
   Drop or paste images (iPhone HEIC is converted, everything is scaled to
@@ -163,30 +163,26 @@ the job (brand film, wedding, testimonial, monthly ideas, or blank).
   `t=` in the link becomes its start time), double-click the background for a
   note. **Click any card to type into it**; there is no side panel. The small
   bar above a selected card has its colours, a picture for a shot or idea,
-  **Colours** on an image (pulls out a palette), duplicate and delete. **Hold
-  space and drag** to pan from anywhere, even over cards; dragging the
-  background, trackpad scroll and middle-drag pan too; pinch or ⌘-scroll
-  zooms; Shift-drag selects a group. Frames group things, and moving a frame
+  **Colours** on an image (pulls out a palette), duplicate and delete. **Drag
+  across empty space** to select a group (on a phone a finger pans instead).
+  **Hold space and drag** to pan from anywhere, even over cards; trackpad
+  scroll and middle-drag pan too; pinch or ⌘-scroll zooms. Frames group things, and moving a frame
   moves what's in it. **Tidy up** (or O) puts each card in rows inside the
   frame it sits in, sizes the frames to fit and lines them up, with anything
   loose in rows below; ⌘Z undoes it. Keys: N note, T text, F frame, S shot,
   O tidy up, G snap, Enter edit, [ ] back and front, ⌘Z undo, ⌘D duplicate,
   ⌘0 fit.
-- **Script.** Two columns, what's seen beside what's heard. Link each line to
-  its shot cards and the timings and running time add themselves up.
-- **Shot list.** The shot cards as a list, in story order or grouped by
-  location or setup (lens, then shot size) so you shoot efficiently. Ticks
-  save on their own, so tick off on the phone on set while the laptop has the
-  board open. A phone opens a film board on this view.
+- **Shots.** The shot cards as a plain checklist in story order, with arrows
+  to reorder. Ticks save on their own, so tick off on the phone on set while
+  the laptop has the board open. Click a row for its picture, location (which
+  offers the job's shoot locations), notes and the client's comments. A phone
+  opens a film board on this view.
 
-A shot card is the same card in all three. On the canvas it is only a
-picture and a line; click its row in the shot list for size, lens, movement,
-length, audio, location, notes and the client's comments, and the script's
-running time follows its length. Its location field offers the job's shoot
-locations.
+There is deliberately no script view or technical shot list (lens, size,
+movement, length): Arlo found them too much for how he plans.
 
-**Draft with Tui** takes a brief or call notes and adds a first-draft script
-and shot cards (or six to eight ideas) in a new frame to the right. One ⌘Z
+**Draft with Tui** takes a brief or call notes and adds the shots worth
+getting as cards (or six to eight ideas) in a new frame to the right. One ⌘Z
 takes it all back. No images are generated.
 
 **Saving.** Every change saves itself within a second. If the same board was
@@ -195,8 +191,8 @@ refused and the board asks you to reload rather than overwrite the newer one.
 
 **Clients.** **Share** puts a board on the client's portal, with an optional
 email. They see a read-only version: for a film, the storyboard (shot cards in
-order), the script, and the look and feel (images, palettes, reference links),
-with Approve and comments; notes, text, frames and each shot's lens and notes
+order) and the look and feel (images, palettes, reference links),
+with Approve and comments; notes, text, frames and each shot's notes
 stay yours. For a monthly ideas board, each idea has Approve and Suggest a
 change, plus Approve all. Approvals and comments are logged on the job's
 Activity, notified, emailed to hello@ and put in Your week, the same way video
@@ -207,7 +203,7 @@ so they're asked to look again.
 **Why it isn't tldraw or Excalidraw.** tldraw's licence for a business app is
 priced by quote only, and Excalidraw's shapes are drawings that can't be a row
 in a shot list. The canvas is the CRM's own (`app/dashboard/planning`), so a
-shot card is data the script, shot list and portal all read. Tables:
+shot card is data the Shots checklist and portal both read. Tables:
 `plan_boards` (the whole board as one `doc`), `plan_assets` (images in R2
 under `plans/`), `plan_comments`.
 

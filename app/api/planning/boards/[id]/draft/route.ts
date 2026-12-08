@@ -1,24 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
-import { SHOT_SIZES, MOVEMENTS, IDEA_FORMATS } from '@/lib/planning'
+import { IDEA_FORMATS } from '@/lib/planning'
 
 type Params = { params: Promise<{ id: string }> }
 
-// Tui's first draft: a brief or call notes in, script lines and shot cards (or
+// Tui's first draft: a brief or call notes in, shot cards (or
 // a month of ideas) out. It only proposes; the editor adds the cards to the
 // board where Arlo can see and change them, so nothing here writes the board.
 
 const FILM_SYSTEM = `You plan short films for Arlo Radford, a videographer in Nelson, New Zealand (weddings, testimonials, brand films).
-From the brief, write a first-draft two-column script and the shot list that covers it.
+From the brief, suggest the shots worth getting, in the order the film would run. Keep it loose: a line each, not a technical shot list.
 Reply with JSON only, no prose, in exactly this shape:
-{"shots":[{"title":"","shotSize":"","movement":"","lens":"","duration":0,"audio":"","location":"","notes":""}],"script":[{"visual":"","audio":"","shots":[1]}]}
+{"shots":[{"title":"","location":"","notes":""}]}
 Rules:
-- shotSize is one of: ${SHOT_SIZES.map((s) => s.value).join(', ')}.
-- movement is one of: ${MOVEMENTS.join(', ')}.
-- lens is a focal length like "35mm", or "".
-- duration is whole seconds on screen in the final cut. Keep the total close to the length the brief asks for (90 seconds if it says nothing).
-- script.shots lists the 1-based numbers of the shots that line uses.
+- title is one short line saying what is in the shot.
+- notes only when something is worth remembering on the day; otherwise "".
 - location only when the brief names a place.
 - Plain New Zealand English. No em dashes. Do not invent facts about the client.`
 
