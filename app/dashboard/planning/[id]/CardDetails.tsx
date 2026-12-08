@@ -2,127 +2,40 @@
 /* eslint-disable @next/next/no-img-element -- R2 signed URLs and other sites' thumbnails; next/image would re-host every one */
 
 import { useId, useRef, useState } from 'react'
-import { ExternalLink, ImageIcon, Palette, Trash2, Upload, X, Copy, ArrowUp, ArrowDown } from 'lucide-react'
+import { ImageIcon, Upload } from 'lucide-react'
 import type { PlanItem, ShotItem, IdeaItem, PlanComment } from './types'
-import { SHOT_SIZES, MOVEMENTS, IDEA_FORMATS, NOTE_COLORS, FRAME_COLORS, formatDuration, parseDuration, linkWithStart } from '@/lib/planning'
+import { SHOT_SIZES, MOVEMENTS, IDEA_FORMATS, formatDuration, parseDuration } from '@/lib/planning'
 import type { BoardAsset } from '../upload'
 import type { UpdateFn } from './PlanCanvas'
 import CommentThread from './CommentThread'
 
-// The panel beside the canvas (a sheet on a phone) for whatever is selected.
-// Every field writes straight into the document; typing coalesces into one
-// undo step per field rather than one per key.
+// The full details of a shot or an idea: size, lens, movement, length,
+// audio, location and notes for a shot; format, hook and reference for an
+// idea; and the client's comments. These open under a row in the shot list or
+// the ideas list. The canvas keeps only a picture and a line, so throwing
+// ideas around there never means filling in a form.
 
 type Props = {
-  item: PlanItem
+  item: ShotItem | IdeaItem
   assets: Record<string, BoardAsset>
   update: UpdateFn
-  onClose: () => void
-  onDelete: () => void
-  onDuplicate: () => void
   onUploadFor: (itemId: string, field: 'frameAssetId' | 'assetId', file: File) => void
-  onMakePalette: (item: PlanItem) => void
-  onBringFront: (dir: 1 | -1) => void
-  shotNumber?: number
   locations: string[]
   comments: PlanComment[]
   onReply: (itemId: string | null, body: string) => Promise<void>
 }
 
-export default function PlanInspector({ item, assets, update, onClose, onDelete, onDuplicate, onUploadFor, onMakePalette, onBringFront, shotNumber, locations, comments, onReply }: Props) {
-  function set<K extends string>(key: K, value: unknown, coalesce = true) {
+export default function CardDetails({ item, assets, update, onUploadFor, locations, comments, onReply }: Props) {
+  function set(key: string, value: unknown, coalesce = true) {
     update((d) => ({ ...d, items: d.items.map((i) => (i.id === item.id ? ({ ...i, [key]: value } as PlanItem) : i)) }), coalesce ? { coalesce: `${key}:${item.id}` } : undefined)
   }
-
-  const title = { note: 'Note', text: 'Text', image: 'Image', link: 'Reference link', palette: 'Colour palette', frame: 'Frame', shot: `Shot ${shotNumber ?? ''}`, idea: 'Idea' }[item.type]
-
   return (
-    <aside className="pl-inspector" aria-label="Selected card">
-      <div className="pl-insp-head">
-        <span className="pl-insp-title">{title}</span>
-        <div className="pl-insp-actions">
-          <button type="button" className="pl-icon-btn" title="Bring forward" onClick={() => onBringFront(1)}><ArrowUp className="w-4 h-4" /></button>
-          <button type="button" className="pl-icon-btn" title="Send backward" onClick={() => onBringFront(-1)}><ArrowDown className="w-4 h-4" /></button>
-          <button type="button" className="pl-icon-btn" title="Duplicate (⌘D)" onClick={onDuplicate}><Copy className="w-4 h-4" /></button>
-          <button type="button" className="pl-icon-btn is-danger" title="Delete" onClick={onDelete}><Trash2 className="w-4 h-4" /></button>
-          <button type="button" className="pl-icon-btn" title="Close" onClick={onClose}><X className="w-4 h-4" /></button>
-        </div>
-      </div>
-
-      <div className="pl-insp-body">
-        {item.type === 'note' && (
-          <>
-            <Area label="Text" value={item.text} onChange={(v) => set('text', v)} rows={5} />
-            <Swatches label="Colour" colors={NOTE_COLORS} value={item.color} onChange={(c) => set('color', c, false)} />
-          </>
-        )}
-
-        {item.type === 'text' && (
-          <>
-            <Area label="Text" value={item.text} onChange={(v) => set('text', v)} rows={3} />
-            <div className="pl-field">
-              <span className="pl-label">Size</span>
-              <div className="pl-seg">
-                {[16, 24, 36, 56, 80].map((s) => (
-                  <button key={s} type="button" className={item.size === s ? 'is-on' : ''} onClick={() => set('size', s, false)}>{s}</button>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-
-        {item.type === 'image' && (
-          <>
-            <Input label="Caption" value={item.caption ?? ''} onChange={(v) => set('caption', v)} />
-            <button type="button" className="pl-btn" onClick={() => onMakePalette(item)}><Palette className="w-4 h-4" /> Pull out its colours</button>
-            {assets[item.assetId]?.url && <a className="pl-btn" href={assets[item.assetId].url!} target="_blank" rel="noreferrer"><ExternalLink className="w-4 h-4" /> Open full size</a>}
-          </>
-        )}
-
-        {item.type === 'link' && (
-          <>
-            <Input label="Link" value={item.url} onChange={(v) => set('url', v)} />
-            <Input label="Title" value={item.title} onChange={(v) => set('title', v)} />
-            <DurationInput label="Starts at" hint="For a video reference: the moment to watch from." value={item.start ?? 0} onChange={(s) => set('start', s || null)} />
-            <Area label="Why it's here" value={item.note ?? ''} onChange={(v) => set('note', v)} rows={3} />
-            <a className="pl-btn" href={linkWithStart(item.url, item.start)} target="_blank" rel="noreferrer"><ExternalLink className="w-4 h-4" /> Open{item.start ? ` at ${formatDuration(item.start)}` : ''}</a>
-          </>
-        )}
-
-        {item.type === 'palette' && (
-          <>
-            <Input label="Label" value={item.label ?? ''} onChange={(v) => set('label', v)} />
-            <div className="pl-field">
-              <span className="pl-label">Colours</span>
-              <div className="pl-palette-edit">
-                {item.colors.map((c, i) => (
-                  <label key={i} className="pl-palette-chip" style={{ background: c }}>
-                    <input type="color" value={c} onChange={(e) => set('colors', item.colors.map((x, j) => (j === i ? e.target.value.toUpperCase() : x)))} />
-                    <button type="button" aria-label="Remove colour" onClick={(e) => { e.preventDefault(); set('colors', item.colors.filter((_, j) => j !== i), false) }}><X className="w-3 h-3" /></button>
-                  </label>
-                ))}
-                <button type="button" className="pl-palette-add" onClick={() => set('colors', [...item.colors, '#8996B2'], false)}>+</button>
-              </div>
-            </div>
-          </>
-        )}
-
-        {item.type === 'frame' && (
-          <>
-            <Input label="Label" value={item.label} onChange={(v) => set('label', v)} />
-            <Swatches label="Colour" colors={FRAME_COLORS} value={item.color} onChange={(c) => set('color', c, false)} />
-            <p className="pl-hint">Moving a frame moves everything inside it.</p>
-          </>
-        )}
-
-        {item.type === 'shot' && <ShotFields shot={item} assets={assets} set={set} onUpload={(f) => onUploadFor(item.id, 'frameAssetId', f)} locations={locations} />}
-        {item.type === 'idea' && <IdeaFields idea={item} assets={assets} set={set} onUpload={(f) => onUploadFor(item.id, 'assetId', f)} />}
-
-        {(item.type === 'shot' || item.type === 'idea') && (
-          <CommentThread comments={comments} onReply={(body) => onReply(item.id, body)} empty="No comments from the client on this one." />
-        )}
-      </div>
-    </aside>
+    <div className="pl-details" onClick={(e) => e.stopPropagation()}>
+      {item.type === 'shot'
+        ? <ShotFields shot={item} assets={assets} set={set} onUpload={(f) => onUploadFor(item.id, 'frameAssetId', f)} locations={locations} />
+        : <IdeaFields idea={item} assets={assets} set={set} onUpload={(f) => onUploadFor(item.id, 'assetId', f)} />}
+      <CommentThread comments={comments} onReply={(body) => onReply(item.id, body)} empty="No comments from the client on this one." />
+    </div>
   )
 }
 
@@ -232,18 +145,5 @@ export function DurationInput({ label, value, onChange, hint }: { label: string;
       />
       {hint && <span className="pl-hint">{hint}</span>}
     </label>
-  )
-}
-
-function Swatches({ label, colors, value, onChange }: { label: string; colors: string[]; value: string; onChange: (c: string) => void }) {
-  return (
-    <div className="pl-field">
-      <span className="pl-label">{label}</span>
-      <div className="pl-swatch-row">
-        {colors.map((c) => (
-          <button key={c} type="button" className={`pl-swatch-btn${c === value ? ' is-on' : ''}`} style={{ background: c }} onClick={() => onChange(c)} aria-label={c} />
-        ))}
-      </div>
-    </div>
   )
 }

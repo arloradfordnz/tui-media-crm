@@ -14,7 +14,9 @@ type Sort = 'story' | 'location' | 'setup'
 // by location (then setup) is how you actually shoot it, so you aren't
 // walking back across a site for one insert. Ticks are saved on their own so
 // the list works on a phone on set while the laptop has the board open.
-export default function ShotListView({ doc, update, assets, shotDone, onToggleDone, onSelect, selectedId, numbers, onAddShot }: {
+// Clicking a row opens its details (size, lens, movement, audio, notes),
+// which the canvas card deliberately leaves out.
+export default function ShotListView({ doc, update, assets, shotDone, onToggleDone, onSelect, selectedId, numbers, onAddShot, details }: {
   doc: PlanDoc
   update: UpdateFn
   assets: Record<string, BoardAsset>
@@ -24,6 +26,7 @@ export default function ShotListView({ doc, update, assets, shotDone, onToggleDo
   selectedId: string | null
   numbers: Map<string, number>
   onAddShot: () => void
+  details: (shot: ShotItem) => React.ReactNode
 }) {
   const [sort, setSort] = useState<Sort>('story')
   const story = shotsInOrder(doc)
@@ -97,6 +100,7 @@ export default function ShotListView({ doc, update, assets, shotDone, onToggleDo
                   </span>
                 )}
               </div>
+              {selectedId === s.id && details(s)}
             </div>
           )
         })}

@@ -111,23 +111,33 @@ export function extractPalette(source: CanvasImageSource, count = 5): string[] {
 }
 
 export async function uploadBoardImage(boardId: string, original: File): Promise<{ asset: BoardAsset; colors: string[] }> {
-  const { file, width, height, colors } = await prepareImage(original)
-  const res = await fetch('/api/planning/assets', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ boardId, fileName: file.name, fileSize: file.size, mimeType: file.type, width, height }),
-  })
-  const json = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(json.error || 'Upload failed')
-  const put = await fetch(json.uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } })
-  if (!put.ok) {
-    await fetch('/api/planning/assets', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetId: json.assetId }) })
-    throw new Error('Upload failed')
+  const prepared = await prepareImage(original)
+  const { colors } = prepared
+  let { file, width, height } = prepared
+  // The route takes up to ~4MB. A big PNG or GIF can still be over that after
+  // scaling, so it goes up as a JPEG instead (a GIF loses its animation).
+  if (file.size > 4_000_000) {
+    const bitmap = await createImageBitmap(file).catch(() => null)
+    if (bitmap) {
+      const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(bitmap.width * scale)
+      canvas.height = Math.round(bitmap.height * scale)
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      bitmap.close()
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.82))
+      if (blob) { file = new File([blob], `${baseName(file.name)}.jpg`, { type: 'image/jpeg' }); width = canvas.width; height = canvas.height }
+    }
   }
-  const done = await fetch('/api/planning/assets', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetId: json.assetId }) })
-  const doneJson = await done.json().catch(() => ({}))
-  if (!done.ok) throw new Error(doneJson.error || 'Upload failed')
+  const form = new FormData()
+  form.set('boardId', boardId)
+  form.set('file', file)
+  form.set('width', String(width || ''))
+  form.set('height', String(height || ''))
+  const res = await fetch('/api/planning/assets', { method: 'POST', body: form })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json.error || `Upload failed (${res.status})`)
   // Show the local copy straight away rather than waiting on R2 for bytes we already have.
-  const asset: BoardAsset = { ...doneJson.asset, url: URL.createObjectURL(file), width: width || doneJson.asset.width, height: height || doneJson.asset.height }
+  const asset: BoardAsset = { ...json.asset, url: URL.createObjectURL(file), width: width || json.asset.width, height: height || json.asset.height }
   return { asset, colors }
 }

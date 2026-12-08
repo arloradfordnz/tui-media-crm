@@ -2,26 +2,29 @@
 /* eslint-disable @next/next/no-img-element -- R2 signed URLs and other sites' thumbnails; next/image would re-host every one */
 
 import { memo, useEffect, useRef, useState } from 'react'
-import { ExternalLink, ImageIcon, MessageSquare, Check, Play } from 'lucide-react'
+import { ExternalLink, ImageIcon, MessageSquare, Check, Play, Copy, Trash2, Palette, ImagePlus, Minus, Plus } from 'lucide-react'
 import type { PlanDoc, PlanItem, ShotItem, IdeaItem, IdeaStatus } from '@/lib/planning'
-import { formatDuration, linkWithStart } from '@/lib/planning'
+import { NOTE_COLORS, FRAME_COLORS, formatDuration, linkWithStart } from '@/lib/planning'
 import type { BoardAsset } from '../upload'
 
-// The infinite canvas.
+// The infinite canvas: a place to throw ideas down messily, then press Tidy up.
 //
 // Built here rather than on tldraw or Excalidraw. tldraw's licence for a
 // business app is quote-only, and Excalidraw's shapes are drawings: neither
-// knows a shot card is a row in a shot list with a duration the script adds up.
-// What a moodboard and storyboard need is a pan-and-zoom surface of cards,
-// which is a few hundred lines of pointer handling, so the cards stay ordinary
-// React that reads the same document the script and shot list views do.
+// knows a shot card is a row in a shot list. What a moodboard needs is a
+// pan-and-zoom surface of cards, which is a few hundred lines of pointer
+// handling, so the cards stay ordinary React reading the same document the
+// script and shot list do.
 //
-// The world is a div scaled and translated by the camera. Items sit in world
-// coordinates; the camera turns them into screen pixels. Gestures:
-//   drag a card          move it (a frame carries whatever sits inside it)
-//   drag the background  pan; Shift-drag draws a selection box
-//   wheel / two fingers  pan; pinch or Ctrl/Cmd+wheel zooms around the pointer
-//   double-click         a new note on the background, or edit a note's text
+// Everything is edited where it sits: click a note, a card's title, a frame's
+// label or an image's caption and type. A small bar above the selected card has
+// its colours, picture and delete. There is no side panel on the canvas.
+//
+//   drag a card              move it (a frame carries what's inside it)
+//   space + drag, anywhere   pan (so does dragging empty background)
+//   Shift-drag background    select a group
+//   scroll / pinch           pan / zoom; Ctrl or Cmd + scroll zooms
+//   double-click background  a new note
 
 export type Camera = { x: number; y: number; zoom: number }
 export type UpdateFn = (fn: (d: PlanDoc) => PlanDoc, opts?: { history?: boolean; coalesce?: string }) => void
@@ -46,6 +49,10 @@ type Props = {
   onCreateNote: (x: number, y: number) => void
   onDropFiles: (files: File[], x: number, y: number) => void
   onDropUrl: (url: string, x: number, y: number) => void
+  onPictureFor: (itemId: string, file?: File) => void
+  onMakePalette: (item: PlanItem) => void
+  onDuplicate: () => void
+  onDelete: () => void
   shotNumbers: Map<string, number>
   shotDone: Record<string, string>
   ideaStatus: Record<string, IdeaStatus>
@@ -53,13 +60,17 @@ type Props = {
 }
 
 type Gesture =
-  | { mode: 'drag'; startX: number; startY: number; moved: boolean; origin: Map<string, { x: number; y: number }>; primary: string; clickedId: string; shift: boolean }
+  | { mode: 'drag'; startX: number; startY: number; moved: boolean; origin: Map<string, { x: number; y: number }>; primary: string; clickedId: string; shift: boolean; wasEditing: boolean }
   | { mode: 'resize'; id: string; startX: number; startY: number; w: number; h: number; aspect: number | null }
   | { mode: 'pan'; startX: number; startY: number; cam: Camera; moved: boolean }
   | { mode: 'marquee'; x0: number; y0: number }
   | { mode: 'pinch'; dist: number; cx: number; cy: number; cam: Camera }
 
 const snapTo = (v: number) => Math.round(v / GRID) * GRID
+const isTyping = (el: Element | null) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el as HTMLElement).isContentEditable)
+
+// Clicking these starts editing their text straight away.
+const EDITABLE = new Set(['note', 'text', 'frame', 'shot', 'idea', 'link', 'image'])
 
 function inside(item: PlanItem, frame: PlanItem) {
   const cx = item.x + item.w / 2
@@ -74,6 +85,8 @@ export default function PlanCanvas(props: Props) {
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [dropping, setDropping] = useState(false)
+  const [spaceDown, setSpaceDown] = useState(false)
+  const [panning, setPanning] = useState(false)
   const space = useRef(false)
 
   // Latest props for the listeners below, which are attached once.
@@ -85,10 +98,10 @@ export default function PlanCanvas(props: Props) {
     return { x: (clientX - r.left - cam.x) / cam.zoom, y: (clientY - r.top - cam.y) / cam.zoom }
   }
 
-  // Wheel has to be a non-passive native listener to stop the page scrolling.
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    // Wheel has to be a non-passive native listener to stop the page scrolling.
     function onWheel(e: WheelEvent) {
       e.preventDefault()
       const r = el!.getBoundingClientRect()
@@ -105,19 +118,43 @@ export default function PlanCanvas(props: Props) {
         return { ...c, x: c.x - e.deltaX * scale, y: c.y - e.deltaY * scale }
       })
     }
-    function onKey(e: KeyboardEvent) { if (e.code === 'Space') space.current = e.type === 'keydown' }
+    // Space to pan, from anywhere. Swallowed so it doesn't scroll the page or
+    // "press" whichever toolbar button was clicked last.
+    function onKey(e: KeyboardEvent) {
+      if (e.code !== 'Space' || isTyping(document.activeElement)) return
+      e.preventDefault()
+      const down = e.type === 'keydown'
+      if (space.current !== down) { space.current = down; setSpaceDown(down) }
+      if (down && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur()
+    }
+    function onBlur() { space.current = false; setSpaceDown(false) }
     el.addEventListener('wheel', onWheel, { passive: false })
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('keyup', onKey)
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('keyup', onKey, true)
+    window.addEventListener('blur', onBlur)
     return () => {
       el.removeEventListener('wheel', onWheel)
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('keyup', onKey)
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('keyup', onKey, true)
+      window.removeEventListener('blur', onBlur)
     }
   }, [])
 
+  function startPan(e: React.PointerEvent, moved: boolean) {
+    gesture.current = { mode: 'pan', startX: e.clientX, startY: e.clientY, cam: camera, moved }
+    setPanning(true)
+  }
+
   function onPointerDown(e: React.PointerEvent) {
     const target = e.target as HTMLElement
+    // Space (or the middle button) pans whatever is under the pointer.
+    if (space.current || e.button === 1) {
+      e.preventDefault()
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      ref.current!.setPointerCapture(e.pointerId)
+      startPan(e, true)
+      return
+    }
     if (target.closest('textarea, input, a, button, [data-no-drag]')) return
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     ref.current!.setPointerCapture(e.pointerId)
@@ -134,11 +171,6 @@ export default function PlanCanvas(props: Props) {
     const itemEl = target.closest<HTMLElement>('[data-item-id]')
     const w = toWorld(e.clientX, e.clientY)
 
-    if (e.button === 1 || space.current) {
-      gesture.current = { mode: 'pan', startX: e.clientX, startY: e.clientY, cam: camera, moved: true }
-      return
-    }
-
     if (handle && itemEl) {
       const item = doc.items.find((i) => i.id === itemEl.dataset.itemId)
       if (!item) return
@@ -150,12 +182,12 @@ export default function PlanCanvas(props: Props) {
 
     if (itemEl) {
       const id = itemEl.dataset.itemId!
-      if (props.editingId === id) return
       let sel = selected
       if (e.shiftKey) sel = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]
       else if (!selected.includes(id)) sel = [id]
       if (sel !== selected) setSelected(sel)
-      if (props.editingId) props.setEditingId(null)
+      const wasEditing = props.editingId === id
+      if (props.editingId && !wasEditing) props.setEditingId(null)
       // Moving a frame moves what's in it: pick those up now, at the start,
       // so dragging a frame over a card doesn't collect it on the way.
       const moving = new Set(sel.includes(id) ? sel : [id])
@@ -165,7 +197,7 @@ export default function PlanCanvas(props: Props) {
       }
       const origin = new Map<string, { x: number; y: number }>()
       for (const it of doc.items) if (moving.has(it.id)) origin.set(it.id, { x: it.x, y: it.y })
-      gesture.current = { mode: 'drag', startX: w.x, startY: w.y, moved: false, origin, primary: id, clickedId: id, shift: e.shiftKey }
+      gesture.current = { mode: 'drag', startX: w.x, startY: w.y, moved: false, origin, primary: id, clickedId: id, shift: e.shiftKey, wasEditing }
       return
     }
 
@@ -174,7 +206,7 @@ export default function PlanCanvas(props: Props) {
       setMarquee({ x: w.x, y: w.y, w: 0, h: 0 })
       return
     }
-    gesture.current = { mode: 'pan', startX: e.clientX, startY: e.clientY, cam: camera, moved: false }
+    startPan(e, false)
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -217,8 +249,9 @@ export default function PlanCanvas(props: Props) {
       let dx = w.x - g.startX
       let dy = w.y - g.startY
       if (!g.moved) {
-        if (Math.hypot(dx * camera.zoom, dy * camera.zoom) < 3) return
+        if (Math.hypot(dx * camera.zoom, dy * camera.zoom) < 4) return
         g.moved = true
+        if (props.editingId) props.setEditingId(null)
         props.beginGesture()
       }
       if (snap) {
@@ -248,10 +281,16 @@ export default function PlanCanvas(props: Props) {
       return
     }
     gesture.current = null
+    setPanning(false)
     if (!g) return
     if (g.mode === 'drag') {
       if (g.moved) props.endGesture()
-      else if (!g.shift && selected.length > 1) setSelected([g.clickedId])
+      else if (!g.shift) {
+        // A plain click: this card alone, and straight into editing it.
+        if (selected.length > 1) setSelected([g.clickedId])
+        const item = doc.items.find((i) => i.id === g.clickedId)
+        if (item && EDITABLE.has(item.type) && !g.wasEditing) props.setEditingId(item.id)
+      }
     } else if (g.mode === 'resize') {
       props.endGesture()
     } else if (g.mode === 'pan' && !g.moved) {
@@ -264,13 +303,7 @@ export default function PlanCanvas(props: Props) {
 
   function onDoubleClick(e: React.MouseEvent) {
     const target = e.target as HTMLElement
-    if (target.closest('textarea, input, a, button')) return
-    const itemEl = target.closest<HTMLElement>('[data-item-id]')
-    if (itemEl) {
-      const item = doc.items.find((i) => i.id === itemEl.dataset.itemId)
-      if (item && (item.type === 'note' || item.type === 'text')) props.setEditingId(item.id)
-      return
-    }
+    if (target.closest('textarea, input, a, button, [data-item-id], [data-no-drag]')) return
     const w = toWorld(e.clientX, e.clientY)
     props.onCreateNote(snap ? snapTo(w.x - 100) : w.x - 100, snap ? snapTo(w.y - 80) : w.y - 80)
   }
@@ -280,6 +313,10 @@ export default function PlanCanvas(props: Props) {
     setDropping(false)
     const w = toWorld(e.clientX, e.clientY)
     const files = Array.from(e.dataTransfer.files)
+    // An image dropped on a shot or idea card becomes its picture.
+    const onCard = (e.target as HTMLElement).closest<HTMLElement>('[data-item-id]')
+    const card = onCard ? doc.items.find((i) => i.id === onCard.dataset.itemId) : null
+    if (files.length === 1 && card && (card.type === 'shot' || card.type === 'idea')) return props.onPictureFor(card.id, files[0])
     if (files.length) return props.onDropFiles(files, w.x, w.y)
     const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')
     if (url && /^https?:\/\//.test(url.trim())) props.onDropUrl(url.trim().split('\n')[0], w.x, w.y)
@@ -287,12 +324,12 @@ export default function PlanCanvas(props: Props) {
 
   // Frames underneath everything else, then by z.
   const ordered = [...doc.items].sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1) || a.z - b.z)
-  const single = selected.length === 1 ? selected[0] : null
+  const single = selected.length === 1 ? doc.items.find((i) => i.id === selected[0]) ?? null : null
 
   return (
     <div
       ref={ref}
-      className={`pl-canvas${dropping ? ' is-dropping' : ''}`}
+      className={`pl-canvas${dropping ? ' is-dropping' : ''}${spaceDown || panning ? ' is-panning' : ''}${panning ? ' is-grabbing' : ''}`}
       style={{
         backgroundSize: `${GRID * camera.zoom}px ${GRID * camera.zoom}px`,
         backgroundPosition: `${camera.x}px ${camera.y}px`,
@@ -313,7 +350,7 @@ export default function PlanCanvas(props: Props) {
             item={item}
             asset={item.type === 'image' ? props.assets[item.assetId] : item.type === 'shot' && item.frameAssetId ? props.assets[item.frameAssetId] : item.type === 'idea' && item.assetId ? props.assets[item.assetId] : undefined}
             selected={selected.includes(item.id)}
-            showHandle={single === item.id}
+            showHandle={single?.id === item.id}
             editing={props.editingId === item.id}
             number={item.type === 'shot' ? props.shotNumbers.get(item.id) ?? 0 : 0}
             done={item.type === 'shot' ? !!props.shotDone[item.id] : false}
@@ -325,12 +362,50 @@ export default function PlanCanvas(props: Props) {
         ))}
         {marquee && <div className="pl-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
       </div>
+
+      {single && !panning && <CardBar item={single} camera={camera} update={update} onPicture={() => props.onPictureFor(single.id)} onPalette={() => props.onMakePalette(single)} onDuplicate={props.onDuplicate} onDelete={props.onDelete} />}
+
       {doc.items.length === 0 && (
         <div className="pl-empty">
           <p className="pl-empty-title">An empty board</p>
           <p>Drop images or links here, paste a screenshot, or double-click for a note.</p>
         </div>
       )}
+    </div>
+  )
+}
+
+// The little bar above the selected card: its colour, its picture, delete.
+function CardBar({ item, camera, update, onPicture, onPalette, onDuplicate, onDelete }: { item: PlanItem; camera: Camera; update: UpdateFn; onPicture: () => void; onPalette: () => void; onDuplicate: () => void; onDelete: () => void }) {
+  const left = camera.x + item.x * camera.zoom
+  const top = camera.y + item.y * camera.zoom
+  const above = top > 56
+  const set = (patch: Record<string, unknown>) => update((d) => ({ ...d, items: d.items.map((i) => (i.id === item.id ? ({ ...i, ...patch } as PlanItem) : i)) }))
+  const colors = item.type === 'note' ? NOTE_COLORS : item.type === 'frame' ? FRAME_COLORS : null
+  const current = item.type === 'note' || item.type === 'frame' ? item.color : null
+  return (
+    <div
+      className="pl-cardbar"
+      data-no-drag
+      style={{ left: Math.max(8, left), top: above ? top - 48 : top + item.h * camera.zoom + 10 }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {colors?.map((c) => (
+        <button key={c} type="button" className={`pl-cardbar-swatch${current === c ? ' is-on' : ''}`} style={{ background: c }} aria-label="Colour" onClick={() => set({ color: c })} />
+      ))}
+      {item.type === 'text' && (
+        <>
+          <button type="button" className="pl-icon-btn" aria-label="Smaller text" onClick={() => set({ size: Math.max(14, item.size - 8) })}><Minus className="w-4 h-4" /></button>
+          <button type="button" className="pl-icon-btn" aria-label="Bigger text" onClick={() => set({ size: Math.min(120, item.size + 8) })}><Plus className="w-4 h-4" /></button>
+        </>
+      )}
+      {(item.type === 'shot' || item.type === 'idea') && <button type="button" className="pl-cardbar-btn" onClick={onPicture}><ImagePlus className="w-4 h-4" /> Picture</button>}
+      {item.type === 'image' && <button type="button" className="pl-cardbar-btn" onClick={onPalette}><Palette className="w-4 h-4" /> Colours</button>}
+      {item.type === 'link' && <a className="pl-cardbar-btn" href={linkWithStart(item.url, item.start)} target="_blank" rel="noreferrer"><ExternalLink className="w-4 h-4" /> Open</a>}
+      {item.type !== 'palette' && <span className="pl-cardbar-sep" />}
+      <button type="button" className="pl-icon-btn" aria-label="Duplicate" title="Duplicate (⌘D)" onClick={onDuplicate}><Copy className="w-4 h-4" /></button>
+      <button type="button" className="pl-icon-btn is-danger" aria-label="Delete" title="Delete" onClick={onDelete}><Trash2 className="w-4 h-4" /></button>
     </div>
   )
 }
@@ -349,34 +424,50 @@ type ItemProps = {
   stopEditing: () => void
 }
 
+type FieldFn = (key: string, value: string, placeholder: string, opts: { multiline?: boolean; className: string; autoFocus?: boolean; style?: React.CSSProperties }) => React.ReactNode
+
 // Memoised on the item object: a drag replaces only the items it moves, so
 // the rest of the board doesn't re-render sixty times a second.
 const ItemView = memo(function ItemView({ item, asset, selected, showHandle, editing, number, done, status, comments, update, stopEditing }: ItemProps) {
   const style: React.CSSProperties = { left: item.x, top: item.y, width: item.w, height: item.h, zIndex: item.type === 'frame' ? 0 : item.z + 1 }
-  const cls = `pl-item pl-${item.type}${selected ? ' is-selected' : ''}`
+  const cls = `pl-item pl-${item.type}${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}`
 
-  function setText(text: string) {
-    update((d) => ({ ...d, items: d.items.map((i) => (i.id === item.id ? ({ ...i, text } as PlanItem) : i)) }), { coalesce: `text:${item.id}` })
+  function set(key: string, value: unknown) {
+    update((d) => ({ ...d, items: d.items.map((i) => (i.id === item.id ? ({ ...i, [key]: value } as PlanItem) : i)) }), { coalesce: `${key}:${item.id}` })
   }
+  // Escape, or Enter in a one-line field, finishes editing.
+  const keys = (multiline: boolean) => (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' || (!multiline && e.key === 'Enter')) { e.preventDefault(); stopEditing() }
+  }
+  // Leaving the card's fields stops editing; moving between them doesn't.
+  const blur = (e: React.FocusEvent) => {
+    const next = e.relatedTarget as HTMLElement | null
+    if (!next || !e.currentTarget.closest('[data-item-id]')?.contains(next)) stopEditing()
+  }
+  const field: FieldFn = (key, value, placeholder, opts) => opts.multiline
+    ? <textarea className={opts.className} style={opts.style} autoFocus={opts.autoFocus} defaultValue={value} placeholder={placeholder} onChange={(e) => set(key, e.target.value)} onBlur={blur} onKeyDown={keys(true)} />
+    : <input className={opts.className} style={opts.style} autoFocus={opts.autoFocus} defaultValue={value} placeholder={placeholder} onChange={(e) => set(key, e.target.value)} onBlur={blur} onKeyDown={keys(false)} />
 
   let body: React.ReactNode = null
   switch (item.type) {
     case 'note':
       body = editing
-        ? <textarea className="pl-note-edit" autoFocus defaultValue={item.text} onChange={(e) => setText(e.target.value)} onBlur={stopEditing} onKeyDown={(e) => { if (e.key === 'Escape') stopEditing() }} />
-        : <div className="pl-note-text">{item.text || <span className="pl-placeholder">Double-click to write</span>}</div>
+        ? field('text', item.text, 'Write anything', { multiline: true, className: 'pl-note-edit', autoFocus: true })
+        : <div className="pl-note-text">{item.text || <span className="pl-placeholder">Click to write</span>}</div>
       style.background = item.color
       break
     case 'text':
       body = editing
-        ? <textarea className="pl-text-edit" autoFocus defaultValue={item.text} style={{ fontSize: item.size }} onChange={(e) => setText(e.target.value)} onBlur={stopEditing} onKeyDown={(e) => { if (e.key === 'Escape') stopEditing() }} />
+        ? field('text', item.text, 'Text', { multiline: true, className: 'pl-text-edit', autoFocus: true, style: { fontSize: item.size } })
         : <div className="pl-text-body" style={{ fontSize: item.size }}>{item.text || <span className="pl-placeholder">Text</span>}</div>
       break
     case 'image':
       body = (
         <>
           {asset?.url ? <img src={asset.url} alt={asset.name} draggable={false} /> : <div className="pl-missing"><ImageIcon className="w-5 h-5" /></div>}
-          {item.caption && <div className="pl-caption">{item.caption}</div>}
+          {editing
+            ? field('caption', item.caption ?? '', 'Add a caption', { className: 'pl-caption pl-caption-edit', autoFocus: true })
+            : item.caption && <div className="pl-caption">{item.caption}</div>}
         </>
       )
       break
@@ -389,12 +480,10 @@ const ItemView = memo(function ItemView({ item, asset, selected, showHandle, edi
           </div>
           <div className="pl-link-meta">
             <span className="pl-link-provider">{item.provider}</span>
-            <span className="pl-link-title">{item.title}</span>
-            {item.note && <span className="pl-link-note">{item.note}</span>}
+            {editing
+              ? field('title', item.title, 'What is this reference for?', { className: 'pl-inline-input pl-link-title', autoFocus: true })
+              : <span className="pl-link-title">{item.title}</span>}
           </div>
-          <a className="pl-link-open" href={linkWithStart(item.url, item.start)} target="_blank" rel="noreferrer" title="Open" onPointerDown={(e) => e.stopPropagation()}>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
         </>
       )
       break
@@ -412,25 +501,29 @@ const ItemView = memo(function ItemView({ item, asset, selected, showHandle, edi
       break
     case 'frame':
       style.borderColor = item.color
-      body = <div className="pl-frame-label" style={{ background: item.color }}>{item.label || 'Frame'}</div>
+      body = editing
+        ? field('label', item.label, 'Frame name', { className: 'pl-frame-label pl-frame-label-edit', autoFocus: true, style: { background: item.color } })
+        : <div className="pl-frame-label" style={{ background: item.color }}>{item.label || 'Frame'}</div>
       break
     case 'shot':
-      body = <ShotCard shot={item} asset={asset} number={number} done={done} comments={comments} />
+      body = <ShotCard shot={item} asset={asset} number={number} done={done} comments={comments} editing={editing} field={field} />
       break
     case 'idea':
-      body = <IdeaCard idea={item} asset={asset} status={status} comments={comments} />
+      body = <IdeaCard idea={item} asset={asset} status={status} comments={comments} editing={editing} field={field} />
       break
   }
 
   return (
     <div className={cls} style={style} data-item-id={item.id}>
       {body}
-      {showHandle && !editing && <div className="pl-handle" data-handle />}
+      {showHandle && <div className="pl-handle" data-handle />}
     </div>
   )
 })
 
-function ShotCard({ shot, asset, number, done, comments }: { shot: ShotItem; asset?: BoardAsset; number: number; done: boolean; comments: number }) {
+// On the canvas a shot is just a picture and a line about it. Its size, lens,
+// movement and the rest live in the shot list, for when it's time for them.
+function ShotCard({ shot, asset, number, done, comments, editing, field }: { shot: ShotItem; asset?: BoardAsset; number: number; done: boolean; comments: number; editing: boolean; field: FieldFn }) {
   return (
     <>
       <div className="pl-shot-frame">
@@ -439,22 +532,16 @@ function ShotCard({ shot, asset, number, done, comments }: { shot: ShotItem; ass
         {done && <span className="pl-shot-done"><Check className="w-3.5 h-3.5" /></span>}
       </div>
       <div className="pl-shot-body">
-        <div className="pl-shot-title">{shot.title || <span className="pl-placeholder">Untitled shot</span>}</div>
-        <div className="pl-shot-tags">
-          <span>{shot.shotSize}</span>
-          {shot.movement && <span>{shot.movement}</span>}
-          {shot.lens && <span>{shot.lens}</span>}
-          <span>{formatDuration(shot.duration)}</span>
-        </div>
-        {shot.audio && <div className="pl-shot-audio">♪ {shot.audio}</div>}
-        {shot.location && <div className="pl-shot-loc">{shot.location}</div>}
+        {editing
+          ? field('title', shot.title, 'What happens in this shot?', { multiline: true, className: 'pl-inline-input pl-shot-title', autoFocus: true })
+          : <div className="pl-shot-title">{shot.title || <span className="pl-placeholder">Click to describe the shot</span>}</div>}
         {comments > 0 && <div className="pl-comment-count"><MessageSquare className="w-3 h-3" /> {comments}</div>}
       </div>
     </>
   )
 }
 
-function IdeaCard({ idea, asset, status, comments }: { idea: IdeaItem; asset?: BoardAsset; status?: IdeaStatus; comments: number }) {
+function IdeaCard({ idea, asset, status, comments, editing, field }: { idea: IdeaItem; asset?: BoardAsset; status?: IdeaStatus; comments: number; editing: boolean; field: FieldFn }) {
   return (
     <>
       {asset?.url && <div className="pl-idea-img"><img src={asset.url} alt="" draggable={false} /></div>}
@@ -463,9 +550,19 @@ function IdeaCard({ idea, asset, status, comments }: { idea: IdeaItem; asset?: B
           <span className="pl-idea-format">{idea.format}</span>
           {status && <span className={`pl-idea-status is-${status.status}`}>{status.status === 'approved' ? 'Approved' : 'Changes asked'}</span>}
         </div>
-        <div className="pl-idea-title">{idea.title || <span className="pl-placeholder">New idea</span>}</div>
-        {idea.hook && <div className="pl-idea-hook">“{idea.hook}”</div>}
-        {idea.notes && <div className="pl-idea-notes">{idea.notes}</div>}
+        {editing ? (
+          <>
+            {field('title', idea.title, 'The idea', { className: 'pl-inline-input pl-idea-title', autoFocus: true })}
+            {field('hook', idea.hook, 'Hook: the first three seconds', { className: 'pl-inline-input pl-idea-hook' })}
+            {field('notes', idea.notes, 'What we would film', { multiline: true, className: 'pl-inline-input pl-idea-notes' })}
+          </>
+        ) : (
+          <>
+            <div className="pl-idea-title">{idea.title || <span className="pl-placeholder">Click to write the idea</span>}</div>
+            {idea.hook && <div className="pl-idea-hook">“{idea.hook}”</div>}
+            {idea.notes && <div className="pl-idea-notes">{idea.notes}</div>}
+          </>
+        )}
         {comments > 0 && <div className="pl-comment-count"><MessageSquare className="w-3 h-3" /> {comments}</div>}
       </div>
     </>

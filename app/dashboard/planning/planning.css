@@ -648,3 +648,99 @@ select.pl-input { appearance: auto; }
   .pl-shot-row-thumb { width: 64px; }
   .pl-doc-view { padding: 16px 12px 40px; }
 }
+
+/* ── Canvas, simpler (3.59.1): edit in place, a bar above the card ─────── */
+.pl-canvas.is-panning, .pl-canvas.is-panning .pl-item { cursor: grab; }
+.pl-canvas.is-grabbing, .pl-canvas.is-grabbing .pl-item { cursor: grabbing; }
+.pl-item { cursor: pointer; }
+.pl-item.is-editing { cursor: text; }
+.pl-frame { cursor: default; }
+.pl-frame-label { cursor: text; }
+.pl-inline-input {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+textarea.pl-inline-input.pl-shot-title { flex: 1; min-height: 3.6em; }
+textarea.pl-inline-input.pl-idea-notes { flex: 1; min-height: 3em; }
+.pl-inline-input::placeholder, .pl-note-edit::placeholder, .pl-text-edit::placeholder { color: var(--text-tertiary); opacity: 1; }
+.pl-note-edit::placeholder { color: rgba(10, 20, 40, 0.5); }
+input.pl-frame-label-edit { border: 0; outline: none; font: inherit; font-size: 14px; font-weight: 700; color: #0A1428; width: auto; min-width: 140px; }
+input.pl-caption-edit {
+  background: rgba(0, 0, 0, 0.55);
+  border: 0;
+  outline: none;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: #fff;
+  width: auto;
+}
+.pl-shot-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pl-idea-hook { font-size: 13px; color: var(--text-secondary); font-style: italic; }
+.pl-idea-notes { font-size: 13px; color: var(--text-secondary); white-space: pre-wrap; }
+
+.pl-cardbar {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-border);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+}
+.pl-cardbar-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.pl-cardbar-swatch.is-on { border-color: var(--text-primary); }
+.pl-cardbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.pl-cardbar-btn:hover { background: var(--bg-surface); }
+.pl-cardbar-sep { width: 1px; height: 20px; background: var(--bg-border); margin: 0 2px; }
+
+/* Shot and idea details, opened under their row in the lists */
+.pl-details {
+  margin: -2px 0 12px 44px;
+  padding: 16px;
+  border-radius: 0 0 14px 14px;
+  border: 1px solid var(--bg-border);
+  border-top: 0;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+@media (max-width: 768px) {
+  .pl-details { margin-left: 0; padding: 12px; }
+  .pl-cardbar { max-width: calc(100% - 16px); overflow-x: auto; }
+}
+.pl-details .pl-frame-pick-actions { flex-direction: row; flex-wrap: wrap; align-content: flex-start; }

@@ -10,7 +10,7 @@ import type { PlanComment } from './types'
 
 // The month's ideas as a list, in the order the client sees them, with where
 // each one stands with the client.
-export default function IdeasView({ doc, update, assets, ideaStatus, comments, onSelect, selectedId, onAddIdea }: {
+export default function IdeasView({ doc, update, assets, ideaStatus, comments, onSelect, selectedId, onAddIdea, details }: {
   doc: PlanDoc
   update: UpdateFn
   assets: Record<string, BoardAsset>
@@ -19,6 +19,7 @@ export default function IdeasView({ doc, update, assets, ideaStatus, comments, o
   onSelect: (id: string) => void
   selectedId: string | null
   onAddIdea: () => void
+  details: (idea: IdeaItem) => React.ReactNode
 }) {
   const ideas = ideasInOrder(doc)
   const approved = ideas.filter((i) => ideaStatus[i.id]?.status === 'approved').length
@@ -44,7 +45,8 @@ export default function IdeasView({ doc, update, assets, ideaStatus, comments, o
           const n = comments.filter((c) => c.itemId === idea.id).length
           const img = idea.assetId ? assets[idea.assetId]?.url : null
           return (
-            <div key={idea.id} className={`pl-idea-row${selectedId === idea.id ? ' is-selected' : ''}`} onClick={() => onSelect(idea.id)}>
+            <div key={idea.id}>
+            <div className={`pl-idea-row${selectedId === idea.id ? ' is-selected' : ''}`} onClick={() => onSelect(idea.id)}>
               <div className="pl-idea-row-img">{img ? <img src={img} alt="" /> : <ImageIcon className="w-4 h-4" />}</div>
               <div className="pl-idea-row-main">
                 <div className="pl-idea-top">
@@ -61,6 +63,8 @@ export default function IdeasView({ doc, update, assets, ideaStatus, comments, o
                 <button type="button" className="pl-icon-btn" aria-label="Earlier" disabled={i === 0} onClick={() => move(idea, -1)}><ArrowUp className="w-3.5 h-3.5" /></button>
                 <button type="button" className="pl-icon-btn" aria-label="Later" disabled={i === ideas.length - 1} onClick={() => move(idea, 1)}><ArrowDown className="w-3.5 h-3.5" /></button>
               </span>
+            </div>
+            {selectedId === idea.id && details(idea)}
             </div>
           )
         })}

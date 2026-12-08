@@ -156,15 +156,22 @@ the job (brand film, wedding, testimonial, monthly ideas, or blank).
 
 **Three views of one board.**
 
-- **Canvas.** An infinite board you pan and zoom (trackpad scroll pans, pinch
-  or ⌘-scroll zooms, drag the background to pan, Shift-drag to select a group).
+- **Canvas.** Somewhere to chuck ideas down without worrying about order.
   Drop or paste images (iPhone HEIC is converted, everything is scaled to
-  2400px so a big moodboard stays quick), paste a YouTube, Vimeo, Instagram or
-  Pinterest link for a reference card (a `t=` in the link becomes its start
-  time), double-click for a note. Frames group things, and moving a frame
-  moves what's in it. Select an image and **Pull out its colours** for a
-  palette. Keys: N note, T text, F frame, S shot, G snap, ⌘Z undo, ⌘D
-  duplicate, ⌘0 fit.
+  2400px, and uploads go through the CRM rather than straight to storage),
+  paste a YouTube, Vimeo, Instagram or Pinterest link for a reference card (a
+  `t=` in the link becomes its start time), double-click the background for a
+  note. **Click any card to type into it**; there is no side panel. The small
+  bar above a selected card has its colours, a picture for a shot or idea,
+  **Colours** on an image (pulls out a palette), duplicate and delete. **Hold
+  space and drag** to pan from anywhere, even over cards; dragging the
+  background, trackpad scroll and middle-drag pan too; pinch or ⌘-scroll
+  zooms; Shift-drag selects a group. Frames group things, and moving a frame
+  moves what's in it. **Tidy up** (or O) puts each card in rows inside the
+  frame it sits in, sizes the frames to fit and lines them up, with anything
+  loose in rows below; ⌘Z undoes it. Keys: N note, T text, F frame, S shot,
+  O tidy up, G snap, Enter edit, [ ] back and front, ⌘Z undo, ⌘D duplicate,
+  ⌘0 fit.
 - **Script.** Two columns, what's seen beside what's heard. Link each line to
   its shot cards and the timings and running time add themselves up.
 - **Shot list.** The shot cards as a list, in story order or grouped by
@@ -172,8 +179,10 @@ the job (brand film, wedding, testimonial, monthly ideas, or blank).
   save on their own, so tick off on the phone on set while the laptop has the
   board open. A phone opens a film board on this view.
 
-A shot card is the same card in all three: change its length on the canvas
-and the script's running time moves. Its location field offers the job's shoot
+A shot card is the same card in all three. On the canvas it is only a
+picture and a line; click its row in the shot list for size, lens, movement,
+length, audio, location, notes and the client's comments, and the script's
+running time follows its length. Its location field offers the job's shoot
 locations.
 
 **Draft with Tui** takes a brief or call notes and adds a first-draft script

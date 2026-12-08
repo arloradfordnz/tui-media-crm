@@ -361,3 +361,101 @@ export function templateDoc(id: TemplateId): PlanDoc {
   const script: ScriptRow[] = (seed.script ?? []).map((r, i) => ({ id: newId(), visual: r.visual, audio: r.audio, shotIds: shots[i] ? [shots[i].id] : [] }))
   return { items, script }
 }
+
+// ── Tidy up ─────────────────────────────────────────────────────────────
+// The canvas is for throwing things down anywhere; this lines them up after.
+// Each card belongs to the smallest frame its centre sits in. Inside a frame,
+// cards flow into neat rows in roughly the order they were already in (top to
+// bottom, left to right), and the frame shrinks or grows to fit them. Frames
+// then sit side by side, and anything not in a frame goes in rows below.
+// Shots and ideas keep their story order within the slots they take up.
+
+const TIDY_GAP = 30
+const FRAME_PAD = 40
+const FRAME_TOP = 70
+const FRAME_GAP = 80
+const FRAMES_ROW_MAX = 3600
+
+function centreInside(item: PlanItem, frame: PlanItem) {
+  const cx = item.x + item.w / 2
+  const cy = item.y + item.h / 2
+  return cx >= frame.x && cx <= frame.x + frame.w && cy >= frame.y && cy <= frame.y + frame.h
+}
+
+// Top to bottom in loose bands, then left to right: how you'd read the board.
+function readingOrder<T extends PlanItem>(list: T[], band: number): T[] {
+  const sorted = [...list].sort((a, b) => Math.round((a.y + a.h / 2) / band) - Math.round((b.y + b.h / 2) / band) || a.x - b.x)
+  // Shots (and ideas) keep their story order, in the slots they'd have had.
+  for (const type of ['shot', 'idea'] as const) {
+    const slots = sorted.map((it, i) => (it.type === type ? i : -1)).filter((i) => i >= 0)
+    const inOrder = slots.map((i) => sorted[i]).sort((a, b) => ('order' in a && 'order' in b ? a.order - b.order : 0))
+    slots.forEach((slot, k) => { sorted[slot] = inOrder[k] })
+  }
+  return sorted
+}
+
+// Rows no wider than about the square root of the cards' total area, so a
+// group comes out roughly landscape rather than one long line.
+function flow(list: PlanItem[]) {
+  const pos = new Map<string, { x: number; y: number }>()
+  if (!list.length) return { pos, w: 0, h: 0 }
+  const area = list.reduce((t, i) => t + (i.w + TIDY_GAP) * (i.h + TIDY_GAP), 0)
+  const widest = Math.max(...list.map((i) => i.w))
+  const maxW = Math.max(widest, Math.min(3000, Math.sqrt(area) * 1.5))
+  let x = 0, y = 0, rowH = 0, w = 0
+  for (const it of list) {
+    if (x > 0 && x + it.w > maxW) { x = 0; y += rowH + TIDY_GAP; rowH = 0 }
+    pos.set(it.id, { x, y })
+    x += it.w + TIDY_GAP
+    rowH = Math.max(rowH, it.h)
+    w = Math.max(w, x - TIDY_GAP)
+  }
+  return { pos, w, h: y + rowH }
+}
+
+export function tidyLayout(items: PlanItem[], grid = 20): PlanItem[] {
+  if (!items.length) return items
+  const snap = (v: number) => Math.round(v / grid) * grid
+  const frames = items.filter((i) => i.type === 'frame')
+  const cards = items.filter((i) => i.type !== 'frame')
+  const band = Math.max(120, median(cards.map((c) => c.h)) * 0.6)
+
+  const owner = new Map<string, string | null>()
+  for (const c of cards) {
+    let best: PlanItem | null = null
+    for (const f of frames) if (centreInside(c, f) && (!best || f.w * f.h < best.w * best.h)) best = f
+    owner.set(c.id, best?.id ?? null)
+  }
+
+  const out = new Map<string, PlanItem>()
+  const originX = snap(Math.min(...items.map((i) => i.x)))
+  const originY = snap(Math.min(...items.map((i) => i.y)))
+
+  // Frames first: size each to its contents, then place them in rows.
+  let fx = originX, fy = originY, rowH = 0
+  for (const f of readingOrder(frames, 300)) {
+    const inner = readingOrder(cards.filter((c) => owner.get(c.id) === f.id), band)
+    const { pos, w, h } = flow(inner)
+    const fw = inner.length ? snap(Math.max(300, w + FRAME_PAD * 2)) : f.w
+    const fh = inner.length ? snap(Math.max(200, h + FRAME_TOP + FRAME_PAD)) : f.h
+    if (fx > originX && fx - originX + fw > FRAMES_ROW_MAX) { fx = originX; fy += rowH + FRAME_GAP; rowH = 0 }
+    out.set(f.id, { ...f, x: fx, y: fy, w: fw, h: fh })
+    for (const c of inner) { const p = pos.get(c.id)!; out.set(c.id, { ...c, x: snap(fx + FRAME_PAD + p.x), y: snap(fy + FRAME_TOP + p.y) }) }
+    fx += fw + FRAME_GAP
+    rowH = Math.max(rowH, fh)
+  }
+
+  // Loose cards: below the frames, or where the board starts if there are none.
+  const loose = readingOrder(cards.filter((c) => !owner.get(c.id)), band)
+  const { pos } = flow(loose)
+  const ly = frames.length ? fy + rowH + FRAME_GAP : originY
+  for (const c of loose) { const p = pos.get(c.id)!; out.set(c.id, { ...c, x: snap(originX + p.x), y: snap(ly + p.y) }) }
+
+  return items.map((i) => out.get(i.id) ?? i)
+}
+
+function median(ns: number[]) {
+  if (!ns.length) return 200
+  const s = [...ns].sort((a, b) => a - b)
+  return s[Math.floor(s.length / 2)]
+}

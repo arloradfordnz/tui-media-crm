@@ -5,18 +5,18 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   ArrowLeft, StickyNote, Type, ImagePlus, Link2, Frame, Clapperboard, Lightbulb, Grid3x3, Undo2, Redo2,
-  Minus, Plus, Maximize, Users, Sparkles, Trash2, Check, X, Loader2, ExternalLink, AlertTriangle,
+  Minus, Plus, Maximize, Users, Wand2, Sparkles, Trash2, Check, X, Loader2, ExternalLink, AlertTriangle,
 } from 'lucide-react'
 import {
   type PlanDoc, type PlanItem, type ShotItem, type IdeaItem, type IdeaStatus,
-  blankShot, blankIdea, newId, NOTE_COLORS, FRAME_COLORS, providerOf, startFromUrl, shotNumbers,
+  blankShot, blankIdea, newId, tidyLayout, NOTE_COLORS, FRAME_COLORS, providerOf, startFromUrl, shotNumbers,
   shotsInOrder, ideasInOrder, formatDuration, runningTime, SHOT_W, SHOT_H, IDEA_W, IDEA_H, SHOT_SIZES, MOVEMENTS, IDEA_FORMATS,
 } from '@/lib/planning'
 import { useToast } from '@/components/Toast'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import PlanCanvas, { GRID, type Camera, type UpdateFn } from './PlanCanvas'
-import PlanInspector from './PlanInspector'
+import CardDetails from './CardDetails'
 import ScriptView from './ScriptView'
 import ShotListView from './ShotListView'
 import IdeasView from './IdeasView'
@@ -212,9 +212,10 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
     if (!items.length) { setCamera({ x: r.width / 2 - 200, y: r.height / 2 - 150, zoom: 1 }); return }
     const minX = Math.min(...items.map((i) => i.x)), minY = Math.min(...items.map((i) => i.y))
     const maxX = Math.max(...items.map((i) => i.x + i.w)), maxY = Math.max(...items.map((i) => i.y + i.h))
-    const pad = 60
-    const zoom = Math.min(1, Math.max(0.1, Math.min((r.width - pad * 2) / (maxX - minX || 1), (r.height - pad * 2) / (maxY - minY || 1))))
-    setCamera({ zoom, x: (r.width - (maxX - minX) * zoom) / 2 - minX * zoom, y: (r.height - (maxY - minY) * zoom) / 2 - minY * zoom })
+    // Clear of the top edge's frame labels and the toolbar along the bottom.
+    const pad = 60, top = 50, bottom = 110
+    const zoom = Math.min(1, Math.max(0.1, Math.min((r.width - pad * 2) / (maxX - minX || 1), (r.height - top - bottom) / (maxY - minY || 1))))
+    setCamera({ zoom, x: (r.width - (maxX - minX) * zoom) / 2 - minX * zoom, y: top + (r.height - top - bottom - (maxY - minY) * zoom) / 2 - minY * zoom })
   }, [])
 
   // Come back to where you were on this board, or see all of it the first time.
@@ -302,6 +303,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
     let next = 0
     let placed = 0
     let failed = 0
+    let lastError = ''
     await Promise.all(Array.from({ length: Math.min(3, images.length) }, async () => {
       while (next < images.length) {
         const file = images[next++]
@@ -314,13 +316,14 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
           const row = Math.floor(placed / 4)
           placed++
           add({ id: newId(), type: 'image', assetId: asset.id, colors, x: snapV(origin.x - 160 + col * (w + 20)), y: snapV(origin.y - 120 + row * 280), w, h, z: topZ() }, images.length === 1)
-        } catch {
+        } catch (err) {
           failed++
+          lastError = err instanceof Error ? err.message : String(err)
         }
         setUploading((n) => n - 1)
       }
     }))
-    if (failed) toast({ tone: 'error', title: `${failed} image${failed === 1 ? '' : 's'} didn't upload`, detail: 'Try those again.' })
+    if (failed) toast({ tone: 'error', title: `${failed} image${failed === 1 ? '' : 's'} didn't upload`, detail: lastError || 'Try those again.' })
   }
 
   async function uploadFor(itemId: string, field: 'frameAssetId' | 'assetId', file: File) {
@@ -329,11 +332,32 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
       const { asset } = await uploadBoardImage(board.id, file)
       setAssets((a) => ({ ...a, [asset.id]: asset }))
       update((d) => ({ ...d, items: d.items.map((i) => (i.id === itemId ? ({ ...i, [field]: asset.id } as PlanItem) : i)) }))
-    } catch {
-      toast({ tone: 'error', title: "That image didn't upload" })
+    } catch (err) {
+      toast({ tone: 'error', title: "That image didn't upload", detail: err instanceof Error ? err.message : undefined })
     } finally {
       setUploading((n) => n - 1)
     }
+  }
+
+  // A picture for a shot or idea card: dropped on it, or chosen from the
+  // card's bar (which opens the file picker for that card).
+  const pictureFor = useRef<string | null>(null)
+  const pictureInput = useRef<HTMLInputElement>(null)
+  function onPictureFor(itemId: string, file?: File) {
+    const it = docRef.current.items.find((i) => i.id === itemId)
+    if (!it || (it.type !== 'shot' && it.type !== 'idea')) return
+    if (file) { uploadFor(itemId, it.type === 'shot' ? 'frameAssetId' : 'assetId', file); return }
+    pictureFor.current = itemId
+    pictureInput.current?.click()
+  }
+
+  function tidyUp() {
+    const before = docRef.current.items
+    if (!before.length) return
+    setEditingId(null)
+    update((d) => ({ ...d, items: tidyLayout(d.items, GRID) }))
+    requestAnimationFrame(fit)
+    toast({ tone: 'success', title: 'Tidied up', detail: '⌘Z puts it back the way it was.' })
   }
 
   async function makePalette(item: PlanItem) {
@@ -407,7 +431,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
       if (e.key === 'Escape') { setSelected([]); setEditingId(null); setPanel(null); return }
       if (e.key === 'Enter' && selected.length === 1) {
         const it = docRef.current.items.find((i) => i.id === selected[0])
-        if (it && (it.type === 'note' || it.type === 'text')) { e.preventDefault(); setEditingId(it.id) }
+        if (it && it.type !== 'palette') { e.preventDefault(); setEditingId(it.id) }
         return
       }
       const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
@@ -426,6 +450,9 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
         else if (k === 's' && board.kind === 'film') { e.preventDefault(); addShot() }
         else if (k === 'i') { e.preventDefault(); addIdea() }
         else if (k === 'g') { e.preventDefault(); setSnap((v) => !v) }
+        else if (k === 'o') { e.preventDefault(); tidyUp() }
+        else if (e.key === ']' && selected.length) { e.preventDefault(); restack(1) }
+        else if (e.key === '[' && selected.length) { e.preventDefault(); restack(-1) }
       }
     }
     function onPaste(e: ClipboardEvent) {
@@ -550,7 +577,6 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
   }
 
   const [linkText, setLinkText] = useState('')
-  const sel = selected.length === 1 ? doc.items.find((i) => i.id === selected[0]) ?? null : null
   const canUndo = histLen.past > 0
   const canRedo = histLen.future > 0
   const views: { id: View; label: string }[] = board.kind === 'ideas'
@@ -599,6 +625,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
                 onCreateNote={(x, y) => addNote(x, y)}
                 onDropFiles={(files, x, y) => addImages(files, { x, y })}
                 onDropUrl={(url, x, y) => addLink(url, { x, y })}
+                onPictureFor={onPictureFor} onMakePalette={makePalette} onDuplicate={duplicateSelected} onDelete={deleteSelected}
                 shotNumbers={numbers} shotDone={shotDone} ideaStatus={ideaStatus} commentCounts={commentCounts}
               />
               <div className="pl-toolbar" role="toolbar" aria-label="Add to the board">
@@ -613,6 +640,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
                 <span className="pl-tool-sep" />
                 <ToolBtn icon={<Undo2 className="w-4 h-4" />} label="Undo" keyHint="⌘Z" onClick={undo} disabled={!canUndo} />
                 <ToolBtn icon={<Redo2 className="w-4 h-4" />} label="Redo" keyHint="⇧⌘Z" onClick={redo} disabled={!canRedo} />
+                <ToolBtn icon={<Wand2 className="w-4 h-4" />} label="Tidy up" keyHint="O" onClick={tidyUp} disabled={!doc.items.length} />
                 <ToolBtn icon={<Grid3x3 className="w-4 h-4" />} label={snap ? 'Snap on' : 'Snap off'} keyHint="G" onClick={() => setSnap((v) => !v)} on={snap} />
                 {uploading > 0 && <span className="pl-uploading"><Loader2 className="w-4 h-4 animate-spin" /> {uploading}</span>}
               </div>
@@ -640,32 +668,15 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
           {activeView === 'script' && <ScriptView doc={doc} update={update} numbers={numbers} onSelectShot={(id) => setSelected([id])} />}
           {activeView === 'shots' && (
             <ShotListView doc={doc} update={update} assets={assets} shotDone={shotDone} onToggleDone={toggleDone} numbers={numbers}
-              onSelect={(id) => setSelected(selected[0] === id ? [] : [id])} selectedId={selected.length === 1 ? selected[0] : null} onAddShot={addShot} />
+              onSelect={(id) => setSelected(selected[0] === id ? [] : [id])} selectedId={selected.length === 1 ? selected[0] : null} onAddShot={addShot}
+              details={(it) => <CardDetails key={it.id} item={it} assets={assets} update={update} onUploadFor={uploadFor} locations={board.locations} comments={comments.filter((c) => c.itemId === it.id)} onReply={reply} />} />
           )}
           {activeView === 'ideas' && (
             <IdeasView doc={doc} update={update} assets={assets} ideaStatus={ideaStatus} comments={comments}
-              onSelect={(id) => setSelected(selected[0] === id ? [] : [id])} selectedId={selected.length === 1 ? selected[0] : null} onAddIdea={addIdea} />
+              onSelect={(id) => setSelected(selected[0] === id ? [] : [id])} selectedId={selected.length === 1 ? selected[0] : null} onAddIdea={addIdea}
+              details={(it) => <CardDetails key={it.id} item={it} assets={assets} update={update} onUploadFor={uploadFor} locations={board.locations} comments={comments.filter((c) => c.itemId === it.id)} onReply={reply} />} />
           )}
         </div>
-
-        {sel && panel !== 'client' && panel !== 'draft' && (
-          <PlanInspector
-            key={sel.id}
-            item={sel}
-            assets={assets}
-            update={update}
-            onClose={() => setSelected([])}
-            onDelete={deleteSelected}
-            onDuplicate={duplicateSelected}
-            onUploadFor={uploadFor}
-            onMakePalette={makePalette}
-            onBringFront={restack}
-            shotNumber={numbers.get(sel.id)}
-            locations={board.locations}
-            comments={comments.filter((c) => c.itemId === sel.id)}
-            onReply={reply}
-          />
-        )}
 
         {panel === 'client' && (
           <aside className="pl-inspector" aria-label="Client">
@@ -710,7 +721,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
                     const it = doc.items.find((i) => i.id === id)
                     if (!it) return null
                     const label = it.type === 'shot' ? `Shot ${numbers.get(id)}: ${it.title || it.shotSize}` : it.type === 'idea' ? it.title || 'Idea' : it.type
-                    return <button key={id} type="button" className="pl-link-row" onClick={() => { setSelected([id]); setPanel(null) }}>{label} <span className="pl-badge">{n}</span></button>
+                    return <button key={id} type="button" className="pl-link-row" onClick={() => { setSelected([id]); setPanel(null); if (it.type === 'shot') setView('shots'); else if (it.type === 'idea') setView('ideas') }}>{label} <span className="pl-badge">{n}</span></button>
                   })}
                 </div>
               )}
@@ -741,6 +752,7 @@ export default function PlanningBoard({ board }: { board: BoardData }) {
       </div>
 
       <input ref={fileInput} type="file" accept="image/*,.heic,.heif" multiple hidden onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; if (f.length) addImages(f) }} />
+      <input ref={pictureInput} type="file" accept="image/*,.heic,.heif" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; const id = pictureFor.current; pictureFor.current = null; if (f && id) onPictureFor(id, f) }} />
       <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />
     </div>
   )
