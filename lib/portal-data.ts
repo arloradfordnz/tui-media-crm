@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
 import { isPhotoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
+import { buildPortalPlans, type PortalPlanRow } from '@/lib/portal-plans'
 
 /**
  * Everything a client may see, for one client.
@@ -29,7 +30,7 @@ export async function loadPortalData(client: PortalClient) {
   const monthStart = `${today.slice(0, 7)}-01`
 
   // Jobs (with deliverables) and documents don't depend on each other.
-  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }, { data: photoRows }] = await Promise.all([
+  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }, { data: photoRows }, { data: planRows }] = await Promise.all([
     supabase
       .from('jobs')
       .select(`
@@ -78,6 +79,14 @@ export async function loadPortalData(client: PortalClient) {
       .eq('client_id', client.id)
       .eq('status', 'ready')
       .order('created_at', { ascending: false }),
+    // Planning boards Arlo has put on the portal: a storyboard to approve, or
+    // the month's ideas. Null (and so none) until that migration has run.
+    supabase
+      .from('plan_boards')
+      .select('id, title, kind, doc, idea_status, approval, approved_at, shared_at, plan_assets(id, file_name, status), plan_comments(id, item_id, author, body, created_at)')
+      .eq('client_id', client.id)
+      .not('shared_at', 'is', null)
+      .order('shared_at', { ascending: false }),
   ])
 
   // The project each shoot is for, from the jobs already loaded above.
@@ -191,7 +200,10 @@ export async function loadPortalData(client: PortalClient) {
     thumbFallback: thumbRouteUrl('p', p.id),
   })))
 
+  const plans = await buildPortalPlans((planRows ?? []) as unknown as PortalPlanRow[])
+
   return {
+    plans,
     client: { name: client.name, contactPerson: client.contact_person ?? null, brand: client.brand ?? null },
     // The portal's server actions still authorise by token. A signed-in client
     // gets their own token passed as a prop rather than carried in the URL.

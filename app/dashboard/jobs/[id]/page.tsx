@@ -16,6 +16,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     { data: activities },
     timeEntriesRes,
     locationsRes,
+    planRes,
   ] = await Promise.all([
     supabase
       .from('jobs')
@@ -31,6 +32,8 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     supabase.from('activities').select('id, action, details, created_at').eq('job_id', id).order('created_at', { ascending: false }).limit(20),
     supabase.from('time_entries').select('id, description, category, started_at, ended_at, duration_seconds, billable, hourly_rate').eq('job_id', id).order('started_at', { ascending: false }),
     supabase.from('job_locations').select('id, position, address, lat, lng, return_km, drive_minutes, shoot_date, distance_source').eq('job_id', id).order('position', { ascending: true }),
+    // The job's planning board, if it has one (null before that migration runs).
+    supabase.from('plan_boards').select('id').eq('job_id', id).maybeSingle(),
   ])
 
   // Fallback if time-tracking or campaign columns don't exist yet (migration
@@ -95,6 +98,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     campaignEndsAt: (job.campaign_ends_at as string | null) ?? null,
     handoverAt: (job.handover_at as string | null) ?? null,
     client,
+    planBoardId: (planRes.data?.id as string | undefined) ?? null,
     tasks: (tasks ?? []).map((t) => ({
       id: t.id,
       phase: t.phase,

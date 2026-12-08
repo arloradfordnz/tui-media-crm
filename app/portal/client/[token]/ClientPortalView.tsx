@@ -11,6 +11,8 @@ import Image from 'next/image'
 import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, ChevronLeft, X, Check, MessageSquare, PenLine, Archive, Plus } from 'lucide-react'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import ContentProgress, { ArNextShoot, type PortalProgress } from './ContentProgress'
+import PortalPlans from './PortalPlans'
+import type { PortalPlan } from '@/lib/portal-plans'
 import { brandIdentity, type BrandIdentity } from '@/lib/brand'
 import { ArCopyright, ArHeader } from '../../ArloRadfordChrome'
 
@@ -85,6 +87,7 @@ type PortalProposal = {
 }
 
 type PortalData = {
+  plans?: PortalPlan[]
   client: { name: string; contactPerson: string | null; brand?: string | null }
   portalToken: string
   jobs: Job[]
@@ -385,6 +388,17 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
     children: <PhotoGallery photos={photos} />,
   })
 
+  // Planning boards Arlo has shared: what's waiting on the client sits just
+  // under the proposals, because approving the plan comes before the shoot.
+  const plans = data.plans ?? []
+  const plansBlock = plans.length > 0 && section({
+    icon: <PenLine className="w-4 h-4" />,
+    title: plans.every((p) => p.kind === 'ideas') ? 'Content ideas' : 'The plan',
+    arTitle: <>The <em>plan</em></>,
+    sub: plans.every((p) => p.kind === 'ideas') ? 'Approve the ones you like' : 'Storyboard, script and the look we\'re going for',
+    children: <PortalPlans plans={plans} portalToken={data.portalToken} ownerName={ar ? 'Arlo' : 'Arlo, Tui Media'} />,
+  })
+
   if (ar) {
     return (
       <BrandCtx.Provider value={id}>
@@ -399,6 +413,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
 
             {/* Proposals first: an open one is the only thing waiting on the client. */}
             {proposalsBlock}
+            {plansBlock}
             {data.progress?.nextShoot && (
               <section className="ar-section"><div className="ar-wrap"><ArNextShoot shoot={data.progress.nextShoot} /></div></section>
             )}
@@ -441,6 +456,8 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
         {/* Proposals come first: an open one is the only thing on this page
             waiting on the client. */}
         {proposalsBlock}
+
+        {plansBlock}
 
         {data.progress && <ContentProgress progress={data.progress} />}
 

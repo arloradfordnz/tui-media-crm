@@ -147,6 +147,68 @@ once.
 
 ---
 
+## Planning
+
+**What it is.** A board per job for working out a film before the shoot, or a
+month of ideas for a social client. **Planning** in the menu lists every board;
+**Plan** on a job opens its board, or starts one from the template that suits
+the job (brand film, wedding, testimonial, monthly ideas, or blank).
+
+**Two views of one board.**
+
+- **Canvas.** Somewhere to chuck ideas down without worrying about order.
+  Drop or paste images (iPhone HEIC is converted, everything is scaled to
+  2400px, and uploads go through the CRM rather than straight to storage),
+  paste a YouTube, Vimeo, Instagram or Pinterest link for a reference card (a
+  `t=` in the link becomes its start time), double-click the background for a
+  note. **Click any card to type into it**; there is no side panel. The small
+  bar above a selected card has its colours, a picture for a shot or idea,
+  **Colours** on an image (pulls out a palette), duplicate and delete. **Drag
+  across empty space** to select a group (on a phone a finger pans instead).
+  **Hold space and drag** to pan from anywhere, even over cards; trackpad
+  scroll and middle-drag pan too; pinch or ⌘-scroll zooms. Frames group things, and moving a frame
+  moves what's in it. **Tidy up** (or O) puts each card in rows inside the
+  frame it sits in, sizes the frames to fit and lines them up, with anything
+  loose in rows below; ⌘Z undoes it. Keys: N note, T text, F frame, S shot,
+  O tidy up, G snap, Enter edit, [ ] back and front, ⌘Z undo, ⌘D duplicate,
+  ⌘0 fit.
+- **Shots.** The shot cards as a plain checklist in story order, with arrows
+  to reorder. Ticks save on their own, so tick off on the phone on set while
+  the laptop has the board open. Click a row for its picture, location (which
+  offers the job's shoot locations), notes and the client's comments. A phone
+  opens a film board on this view.
+
+There is deliberately no script view or technical shot list (lens, size,
+movement, length): Arlo found them too much for how he plans.
+
+**Draft with Tui** takes a brief or call notes and adds the shots worth
+getting as cards (or six to eight ideas) in a new frame to the right. One ⌘Z
+takes it all back. No images are generated.
+
+**Saving.** Every change saves itself within a second. If the same board was
+saved from somewhere else in between (another tab, the phone), the save is
+refused and the board asks you to reload rather than overwrite the newer one.
+
+**Clients.** **Share** puts a board on the client's portal, with an optional
+email. They see a read-only version: for a film, the storyboard (shot cards in
+order) and the look and feel (images, palettes, reference links),
+with Approve and comments; notes, text, frames and each shot's notes
+stay yours. For a monthly ideas board, each idea has Approve and Suggest a
+change, plus Approve all. Approvals and comments are logged on the job's
+Activity, notified, emailed to hello@ and put in Your week, the same way video
+approvals are. Your replies (from the card or the Client panel) show under
+theirs in the portal. Sharing again after they asked for changes clears that
+so they're asked to look again.
+
+**Why it isn't tldraw or Excalidraw.** tldraw's licence for a business app is
+priced by quote only, and Excalidraw's shapes are drawings that can't be a row
+in a shot list. The canvas is the CRM's own (`app/dashboard/planning`), so a
+shot card is data the Shots checklist and portal both read. Tables:
+`plan_boards` (the whole board as one `doc`), `plan_assets` (images in R2
+under `plans/`), `plan_comments`.
+
+---
+
 ## Shoot pack
 
 Every shoot in the calendar has a **Shoot pack** (the chip on the event, or
