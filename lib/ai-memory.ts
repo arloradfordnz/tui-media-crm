@@ -1,10 +1,10 @@
 // Long-term memory for Tui: standing facts Arlo has told it ("a reel takes
 // about an hour to edit") that should outlive the chat thread. Saved by the
 // remember/forget tools, edited by hand under Settings → Memory, and put into
-// the context of every dashboard and Telegram turn.
+// the context of every assistant turn.
 
 export const MEMORY_CATEGORIES = [
-  { key: 'workflow', label: 'How Arlo works', hint: 'Edit times, shoot length, turnaround' },
+  { key: 'workflow', label: 'How I work', hint: 'Edit times, shoot length, turnaround' },
   { key: 'pricing', label: 'Pricing & rates', hint: 'Rates, packages, what he charges' },
   { key: 'client', label: 'Clients', hint: 'Preferences and quirks of specific clients' },
   { key: 'preference', label: 'Preferences', hint: 'How he likes things done' },

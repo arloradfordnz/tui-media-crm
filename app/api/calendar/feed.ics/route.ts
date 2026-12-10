@@ -1,22 +1,27 @@
 import { createAdminClient } from '@/lib/supabase-admin'
 import type { NextRequest } from 'next/server'
 import { secretMatches } from '@/lib/secure-compare'
+import { nzDay } from '@/lib/format'
 
 function escapeIcs(str: string) {
   return str.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n')
 }
 
+/**
+ * The NZ calendar day of a stored date, as YYYYMMDD, plus the time if given.
+ *
+ * Dates are stored as timestamps, and a shoot logged for the 15th is 11:00 UTC
+ * on the 14th. Reading that with the server's own getDate() put it on the
+ * 14th on Vercel (UTC). nzDay() reads the day in New Zealand, which is the day
+ * the dashboard shows.
+ */
 function formatIcsDate(dateStr: string, time?: string | null) {
-  const d = new Date(dateStr)
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-
+  const day = nzDay(new Date(dateStr)).replace(/-/g, '')
   if (time) {
-    const [h, m] = time.split(':')
-    return `${year}${month}${day}T${h.padStart(2, '0')}${m.padStart(2, '0')}00`
+    const [h, m = '00'] = time.split(':')
+    return `${day}T${h.padStart(2, '0')}${m.padStart(2, '0')}00`
   }
-  return `${year}${month}${day}`
+  return day
 }
 
 export async function GET(request: NextRequest) {
@@ -38,7 +43,7 @@ export async function GET(request: NextRequest) {
   const [{ data: events }, { data: jobs }] = await Promise.all([
     // Events mirrored FROM the iPhone are left out: they are already on the
     // phone, and feeding them back would show every one twice.
-    supabase.from('events').select('id, title, event_type, date, start_time, end_time, notes').or('source.is.null,source.neq.icloud').order('date', { ascending: true }),
+    supabase.from('events').select('id, title, event_type, date, start_time, end_time, notes, job_id').or('source.is.null,source.neq.icloud').order('date', { ascending: true }),
     supabase.from('jobs').select('id, name, shoot_date, shoot_location').not('shoot_date', 'is', null),
   ])
 
@@ -49,11 +54,22 @@ export async function GET(request: NextRequest) {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'X-WR-CALNAME:Tui Media',
+    // Event times are written as local wall-clock times (no Z), which a
+    // calendar app reads in this zone.
+    'X-WR-TIMEZONE:Pacific/Auckland',
   ]
+  // Required on every VEVENT (RFC 5545); some clients drop events without it.
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+
+  // A job's shoot is mirrored into events (lib/job-calendar.ts), so a job with
+  // a mirrored shoot event is already in the feed. Listing the job as well put
+  // every shoot on the phone twice.
+  const mirroredJobs = new Set((events ?? []).filter((e) => e.job_id && e.event_type === 'shoot').map((e) => e.job_id as string))
 
   for (const event of events ?? []) {
     lines.push('BEGIN:VEVENT')
     lines.push(`UID:event-${event.id}@tuimedia`)
+    lines.push(`DTSTAMP:${stamp}`)
     lines.push(`SUMMARY:${escapeIcs(event.title)}`)
 
     if (event.start_time) {
@@ -73,9 +89,10 @@ export async function GET(request: NextRequest) {
   }
 
   for (const job of jobs ?? []) {
-    if (!job.shoot_date) continue
+    if (!job.shoot_date || mirroredJobs.has(job.id)) continue
     lines.push('BEGIN:VEVENT')
     lines.push(`UID:job-${job.id}@tuimedia`)
+    lines.push(`DTSTAMP:${stamp}`)
     lines.push(`SUMMARY:${escapeIcs(`Shoot: ${job.name}`)}`)
     lines.push(`DTSTART;VALUE=DATE:${formatIcsDate(job.shoot_date)}`)
     if (job.shoot_location) {

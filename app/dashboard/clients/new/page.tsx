@@ -34,7 +34,7 @@ export default function NewClientPage() {
 
       <form action={action} className="card space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Client / Business Name *">
+          <Field label="Client / Business Name">
             <input name="name" required className="field-input" placeholder="Acme Co. or full name" />
       </Field>
           <Field label="Key Contact Person">

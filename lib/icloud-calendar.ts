@@ -10,7 +10,7 @@ import { PUSHED_UID_PREFIX, runPushAndRecord } from '@/lib/icloud-push'
 // rewritten from the phone on every run, so edits belong on the phone.
 //
 // There is no cron for this: Vercel's are daily, and "I just added it on my
-// phone" needs minutes. Instead every dashboard request and Telegram message
+// phone" needs minutes. Instead every dashboard request
 // calls syncIcloudIfStale(), which costs one kv_cache read when it is fresh
 // and runs a sync at most every SYNC_EVERY_MS otherwise.
 

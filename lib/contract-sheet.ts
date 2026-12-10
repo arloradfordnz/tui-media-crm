@@ -10,8 +10,9 @@
 
 import Anthropic from '@anthropic-ai/sdk'
 import type { ContractKind, SheetFacts } from './contract-terms'
+import { MODEL_SMART } from '@/lib/ai-models'
 
-const MODEL = 'claude-sonnet-5-5'
+const MODEL = MODEL_SMART
 
 const BRIEF = `You fill in the "At a glance" summary of a short New Zealand video services contract for Arlo Radford (trading as Tui Media for social content and events, or as Arlo Radford for weddings, brand films and commercial work). The legal terms under it are fixed and you never see or change them. You only write the facts of this deal, one plain line per field.
 

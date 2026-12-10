@@ -4,6 +4,7 @@ import { useActionState, useEffect, useState, useTransition } from 'react'
 import { Play, Square, Plus, Trash2, Pencil, X, Check, Timer, DollarSign } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
 import Field from '@/components/Field'
+import DatePicker from '@/components/DatePicker'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import { formatNZD, formatDate, nzDay } from '@/lib/format'
 import {
@@ -352,7 +353,7 @@ export default function JobTimeTracker({
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
               <Field label="Date">
-                <input type="date" name="date" defaultValue={nzDay()} className="field-input text-sm" />
+                <DatePicker name="date" defaultValue={nzDay()} className="field-input" />
       </Field>
               <Field label="Hours">
                 <input type="number" name="hours" min={0} defaultValue={0} className="field-input text-sm" />

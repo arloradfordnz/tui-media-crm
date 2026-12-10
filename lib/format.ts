@@ -36,13 +36,6 @@ export function formatDate(date: Date | string | null | undefined): string {
   return `${p.day}/${p.month}/${p.year}`
 }
 
-export function formatDateTime(date: Date | string | null | undefined): string {
-  if (!date) return '—'
-  const d = typeof date === 'string' ? new Date(date) : date
-  const p = nzParts(d)
-  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute} ${String(p.dayPeriod ?? '').toLowerCase()}`.trim()
-}
-
 /**
  * Get initials from a name
  */

@@ -3,7 +3,10 @@
 import { useState, useTransition } from 'react'
 import { Brain, ChevronDown, Trash2, Plus, Check, X } from 'lucide-react'
 import { addMemory, updateMemory, deleteMemory } from '@/app/actions/memory'
+import CustomSelect from '@/components/CustomSelect'
 import { MEMORY_CATEGORIES, type Memory } from '@/lib/ai-memory'
+
+const CATEGORY_OPTIONS = MEMORY_CATEGORIES.map((c) => ({ value: c.key, label: c.label }))
 
 // Settings → Memory: everything the assistant has been told to remember.
 //
@@ -63,9 +66,7 @@ function MemoryRow({ memory }: { memory: Memory }) {
             if (e.key === 'Escape') cancel()
           }}
         />
-        <select className="memory-select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Kind of memory">
-          {MEMORY_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-        </select>
+        <CustomSelect className="memory-select" value={category} onChange={setCategory} options={CATEGORY_OPTIONS} />
         <div className="memory-edit-bar">
           <button type="button" className="btn-ghost btn-sm memory-forget" disabled={pending} onClick={remove}>
             <Trash2 className="w-3.5 h-3.5" /> Forget
@@ -124,9 +125,7 @@ function AddMemory() {
         aria-label="Something to remember"
       />
       <div className="memory-add-bar">
-        <select className="memory-select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Kind of memory">
-          {MEMORY_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-        </select>
+        <CustomSelect className="memory-select" value={category} onChange={setCategory} options={CATEGORY_OPTIONS} />
         <button type="submit" className="btn-primary btn-sm" disabled={pending || !content.trim()}>
           <Plus className="w-3.5 h-3.5" /> {pending ? 'Adding…' : 'Remember'}
         </button>

@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ArrowLeft, Trash2, CheckCircle2, Circle, Film, RotateCcw, Activity as ActivityIcon, MapPin, Calendar, FileText, Upload, Download, FileVideo, Plus, Pencil, X, CheckCheck, MessageSquare, Megaphone } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
+import NumberStepper from '@/components/NumberStepper'
 import RecordTabs, { RecordPanel } from '@/components/RecordTabs'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import { useToast } from '@/components/Toast'
@@ -135,7 +136,13 @@ export default function JobRecord({ job }: { job: JobData }) {
   const [tab, setTab] = useState<Tab>(focusRevision ? 'deliverables' : 'work')
   const [state, action, pending] = useActionState(updateJob, undefined)
   const campaignWindow = campaignStatus(job.campaignLaunchedAt, job.campaignEndsAt, job.handoverAt)
-  const [, revAction, revPending] = useActionState(addRevision, undefined)
+  const [revState, revAction, revPending] = useActionState(addRevision, undefined)
+  // The files a revision can be about: every uploaded file on the job, newest
+  // first, labelled with its deliverable when the job has more than one.
+  const revisionFiles = job.deliverables
+    .flatMap((d) => d.deliveryFiles.map((f) => ({ f, d })))
+    .sort((a, b) => b.f.createdAt.localeCompare(a.f.createdAt))
+    .map(({ f, d }) => ({ value: f.id, label: job.deliverables.length > 1 ? `${f.originalName} · ${d.title}` : f.originalName }))
   const [, startTransition] = useTransition()
   const [deleting, setDeleting] = useState(false)
   const [confirmSpec, setConfirm] = useState<ConfirmSpec | null>(null)
@@ -171,7 +178,13 @@ export default function JobRecord({ job }: { job: JobData }) {
   )
 
   function handleStatusChange(newStatus: string) {
-    startTransition(() => { updateJobStatus(job.id, newStatus) })
+    startTransition(async () => {
+      try {
+        await updateJobStatus(job.id, newStatus)
+      } catch (err) {
+        console.error(err)
+      }
+    })
   }
 
   function handleToggleTask(taskId: string, currentCompleted: boolean) {
@@ -405,7 +418,7 @@ export default function JobRecord({ job }: { job: JobData }) {
 
   return (
     <div className="space-y-6">
-      <Link href="/dashboard/jobs" className="inline-flex items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+      <Link href="/dashboard/jobs" className="inline-flex items-center gap-2 text-sm hit-pad" style={{ color: 'var(--text-secondary)' }}>
         <ArrowLeft className="w-4 h-4" /> Back to Jobs
       </Link>
 
@@ -635,7 +648,7 @@ export default function JobRecord({ job }: { job: JobData }) {
                     </button>
                   )}
                   {files.length > 0 && (files.length <= FILES_SHOWN || openFileLists[d.id]) && (
-                    <div className="ml-7 space-y-1 mb-3">
+                    <div className="sm:ml-7 space-y-1 mb-3">
                       {files.length > FILES_SHOWN && (
                         <button
                           type="button"
@@ -650,9 +663,12 @@ export default function JobRecord({ job }: { job: JobData }) {
                         // One line per file: name, version, status, download. Two
                         // lines each made a batch of photos a wall of rows.
                         <div key={f.id} className="flex items-center gap-3 px-3 py-1.5 rounded-lg" style={{ background: 'var(--bg-elevated)' }}>
-                          <FileVideo className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                          <div className="flex-1 min-w-0 flex items-center gap-3">
-                            <p className="text-sm truncate flex-1 min-w-0" style={{ color: 'var(--text-primary)' }} title={f.personalNote ? `${f.originalName}: ${f.personalNote}` : f.originalName}>
+                          <FileVideo className="w-4 h-4 shrink-0 hidden sm:block" style={{ color: 'var(--accent)' }} />
+                          {/* A phone has no room for name, version, status and
+                              download on one line (the name was squeezed to
+                              nothing), so the name takes its own line there. */}
+                          <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1.5 py-1 sm:py-0">
+                            <p className="text-sm truncate basis-full sm:flex-1 min-w-0" style={{ color: 'var(--text-primary)' }} title={f.personalNote ? `${f.originalName}: ${f.personalNote}` : f.originalName}>
                               {f.originalName}
                               {f.personalNote && <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}> · {f.personalNote}</span>}
                             </p>
@@ -714,21 +730,14 @@ export default function JobRecord({ job }: { job: JobData }) {
 
         {/* Revision Tracker */}
         <div className="card">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between flex-wrap gap-x-4 gap-y-2 mb-4">
             <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Revisions</h3>
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-2">
-                <label className="text-xs" style={{ color: 'var(--text-secondary)' }}>Rounds allowed:</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={revisionLimit}
-                  onChange={(e) => handleRevisionLimitChange(parseInt(e.target.value) || 0)}
-                  className="field-input text-sm"
-                  style={{ width: '60px', padding: '4px 8px' }}
-                />
+                <label className="text-xs whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>Rounds allowed</label>
+                <NumberStepper value={revisionLimit} onChange={handleRevisionLimitChange} label="Rounds allowed" />
               </div>
-              <span className="text-sm" style={{ color: job.revisionsUsed >= revisionLimit ? 'var(--danger)' : 'var(--text-secondary)' }}>
+              <span className="text-sm whitespace-nowrap" style={{ color: job.revisionsUsed >= revisionLimit ? 'var(--danger)' : 'var(--text-secondary)' }}>
                 {job.revisionsUsed} of {revisionLimit} used
               </span>
             </div>
@@ -747,19 +756,24 @@ export default function JobRecord({ job }: { job: JobData }) {
               ))}
             </div>
           ))}
-          {job.revisionsUsed < revisionLimit && (
-            <form action={revAction} className="mt-4 flex gap-3 flex-wrap">
+          {job.revisionsUsed < revisionLimit && (revisionFiles.length === 0 ? (
+            <p className="text-xs mt-4" style={{ color: 'var(--text-tertiary)' }}>Upload a video or photo first. Each revision is logged against the file it is about.</p>
+          ) : (
+            <form action={revAction} className="revision-add mt-4">
               <input type="hidden" name="jobId" value={job.id} />
-              {job.deliverables.length > 0 && (
-                <select name="deliverableId" className="field-input" style={{ width: 'auto', maxWidth: '220px' }} defaultValue={job.deliverables.length === 1 ? job.deliverables[0].id : ''}>
-                  <option value="">Whole job</option>
-                  {job.deliverables.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-                </select>
-              )}
-              <input name="request" placeholder="Describe revision request..." className="field-input flex-1" style={{ minWidth: '180px' }} />
+              {/* Every revision names the file it is about, newest first. */}
+              <CustomSelect
+                name="fileId"
+                required
+                defaultValue={revisionFiles[0].value}
+                options={revisionFiles}
+                className="revision-add-file"
+              />
+              <input name="request" required placeholder="Describe the changes..." className="field-input revision-add-text" />
               <button type="submit" disabled={revPending} className="btn-secondary">{revPending ? '...' : 'Add Revision'}</button>
+              {revState?.error && <p className="text-sm basis-full" style={{ color: 'var(--danger)' }}>{revState.error}</p>}
             </form>
-          )}
+          ))}
         </div>
       </RecordPanel>
 
@@ -838,7 +852,7 @@ export default function JobRecord({ job }: { job: JobData }) {
   )
 }
 
-type RevisionData = { id: string; deliverableId: string | null; videoTitle: string | null; round: number; request: string; status: string; reply: string | null; createdAt: string }
+type RevisionData = { id: string; deliverableId: string | null; videoTitle: string | null; fileName: string | null; requestedBy: string | null; round: number; request: string; status: string; reply: string | null; createdAt: string }
 
 // One section per video, in the order the first request for it came in.
 // Revisions logged before they were tied to a video sit under "Whole job".
@@ -914,6 +928,12 @@ function RevisionItem({ revision, jobId, focused = false }: { revision: Revision
         <span className={`badge badge-sm ${statusBadgeClass(status)}`}>{statusLabel(status)}</span>
         {notice && <span className="text-xs ml-auto" style={{ color: 'var(--text-tertiary)' }}>{notice}</span>}
       </div>
+      {(revision.fileName || revision.requestedBy) && (
+        <p className="revision-about ml-6">
+          {revision.fileName && <><FileVideo className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{revision.fileName}</span></>}
+          {revision.requestedBy && <span className="revision-by">{revision.fileName ? '· ' : ''}from {revision.requestedBy}</span>}
+        </p>
+      )}
       <p className="text-sm ml-6" style={{ color: 'var(--text-secondary)' }}>{revision.request}</p>
 
       {reply && (

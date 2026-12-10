@@ -5,6 +5,8 @@ import { sendApprovalConfirmationEmail, sendRevisionRequestEmail, sendAdminDeliv
 import { isAdminViewing } from '@/lib/admin-ip'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { emitAssistantEvent } from '@/lib/tui/events'
+import { APP_URL } from '@/lib/app-config'
+import { getClientSession } from '@/lib/client-auth'
 
 // The client portal is a PUBLIC page authenticated only by the unguessable
 // portal_token in the URL. RLS no longer grants the anon role any access, so
@@ -12,7 +14,6 @@ import { emitAssistantEvent } from '@/lib/tui/events'
 // matched the token to a client and confirmed the target row belongs to them.
 // Never trust a jobId/fileId from the request without this ownership check.
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
 
 type Admin = NonNullable<ReturnType<typeof createAdminClient>>
 
@@ -20,6 +21,15 @@ async function resolveClient(admin: Admin, portalToken: string): Promise<{ id: s
   if (!portalToken) return null
   const { data } = await admin.from('clients').select('id, name, email, contact_person, marketing_email').eq('portal_token', portalToken).single()
   return data ?? null
+}
+
+// The name of the person using the portal, for "requested by". A signed-in
+// extra person (client_users.name) is named; the main contact, or anyone on a
+// bare portal link, is the client's contact person.
+async function whoIsAsking(client: { id: string; contact_person: string | null }): Promise<string | null> {
+  const session = await getClientSession()
+  if (session?.clientId === client.id && session.personName) return session.personName
+  return client.contact_person
 }
 
 // Confirms the job exists AND belongs to the token's client. Returns the job
@@ -138,6 +148,10 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
     .single()
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
   if (!file || fileJobId !== jobId) return { error: 'Not authorised.' }
+  // Already approved (a second tap, or a second tab): nothing changes, so
+  // nothing is sent. This used to email the client and Arlo again and set the
+  // job back to approved even if it had moved on to delivered since.
+  if (file.delivery_status === 'approved') return { success: true }
 
   await finishApproval(admin, { client, job, file: { ...file, id: deliveryFileId }, jobId, how: 'client' })
 
@@ -179,66 +193,14 @@ export async function approveDeliveries(deliveryFileIds: string[], jobId: string
   return { success: true }
 }
 
-export async function requestChanges(prevState: { error?: string; success?: boolean } | undefined, formData: FormData) {
-  const jobId = formData.get('jobId') as string
-  const portalToken = formData.get('portalToken') as string
-  const request = formData.get('request') as string
-
-  if (!request) return { error: 'Please describe the changes you need.' }
-
-  const admin = createAdminClient()
-  if (!admin) return { error: 'Server misconfigured.' }
-  const client = await resolveClient(admin, portalToken)
-  if (!client) return { error: 'Not authorised.' }
-  const job = await authorizeJob(admin, jobId, client.id)
-  if (!job) return { error: 'Not authorised.' }
-
-  if (job.revisions_used >= job.revision_limit) {
-    return { error: `Revision limit reached (${job.revision_limit} rounds).` }
-  }
-
-  const round = job.revisions_used + 1
-  const clientRel = job.clients as unknown as { name: string; email: string | null }
-
-  // Inserted on its own so the id is available for the email's deep link.
-  const { data: newRevision } = await admin
-    .from('revisions').insert({ job_id: jobId, round, request }).select('id').single()
-
-  await Promise.all([
-    admin.from('jobs').update({ revisions_used: round, status: 'editing' }).eq('id', jobId),
-    admin.from('activities').insert({ action: 'revision_requested', details: `Client requested revision round ${round}`, job_id: jobId, client_id: job.client_id }),
-    admin.from('notifications').insert({ title: 'Revision Requested', message: `Client requested changes for "${job.name}" (round ${round})`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
-  ])
-
-  const adminViewing = await isAdminViewing()
-  if (!adminViewing) {
-    await Promise.all([
-      clientRel.email ? sendRevisionRequestEmail(clientRel.email, clientRel.name, job.name, round, job.client_id, jobId) : Promise.resolve(),
-      sendAdminRevisionRequestedEmail(clientRel.name, job.name, round, request, jobId, job.client_id, newRevision?.id),
-    ])
-  }
-
-  // A revision request is the client waiting on Arlo. Every hour it sits
-  // unseen is an hour of turnaround, which is the thing Tui Media sells.
-  emitAssistantEvent(admin, {
-    kind: 'client_action',
-    key: `client_action:revision:${jobId}:${round}`,
-    subject: `${clientRel.name} requested changes on ${job.name} (round ${round}): ${request.slice(0, 140)}`,
-    severity: 'high',
-    urgent: true,
-    detail: { job_id: jobId, round },
-  })
-
-  revalidatePath('/portal/')
-  return { success: true }
-}
-
 export async function requestDeliverableRevision(prevState: { error?: string; success?: boolean } | undefined, formData: FormData) {
   const deliverableId = formData.get('deliverableId') as string
   const portalToken = formData.get('portalToken') as string
   const request = (formData.get('request') as string)?.trim()
+  const fileId = (formData.get('fileId') as string | null) || null
 
   if (!deliverableId) return { error: 'Missing deliverable.' }
+  if (!fileId) return { error: 'Choose which video or photo this is about.' }
   if (!request) return { error: 'Please describe the changes you need.' }
 
   const admin = createAdminClient()
@@ -257,6 +219,13 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   const job = await authorizeJob(admin, deliverable.job_id, client.id)
   if (!job) return { error: 'Not authorised.' }
 
+  // The file comes from the browser, so it must belong to this deliverable.
+  const [{ data: file }, requestedBy] = await Promise.all([
+    admin.from('delivery_files').select('id, original_name').eq('id', fileId).eq('deliverable_id', deliverableId).maybeSingle(),
+    whoIsAsking(client),
+  ])
+  if (!file) return { error: 'That file is no longer here. Refresh the page and try again.' }
+
   const limit = deliverable.revision_limit ?? 2
   const used = deliverable.revisions_used ?? 0
   if (used >= limit) return { error: `Revision limit reached (${limit} round${limit !== 1 ? 's' : ''}).` }
@@ -265,20 +234,20 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   const clientRel = job.clients as unknown as { name: string; email: string | null }
 
   const { data: newRevision } = await admin
-    .from('revisions').insert({ job_id: job.id, deliverable_id: deliverableId, round, request }).select('id').single()
+    .from('revisions').insert({ job_id: job.id, deliverable_id: deliverableId, delivery_file_id: file.id, requested_by: requestedBy, round, request }).select('id').single()
 
   await Promise.all([
     admin.from('deliverables').update({ revisions_used: round }).eq('id', deliverableId),
     admin.from('jobs').update({ status: 'editing' }).eq('id', job.id),
     admin.from('activities').insert({
       action: 'revision_requested',
-      details: `Client requested revision round ${round} on "${deliverable.title}"`,
+      details: `${requestedBy ?? 'Client'} requested revision round ${round} on "${file.original_name}" (${deliverable.title})`,
       job_id: job.id,
       client_id: job.client_id,
     }),
     admin.from('notifications').insert({
       title: 'Revision Requested',
-      message: `Client requested changes on "${deliverable.title}" for "${job.name}" (round ${round})`,
+      message: `${requestedBy ?? 'Client'} requested changes on "${file.original_name}" for "${job.name}" (round ${round})`,
       type: 'revision_request',
       job_id: job.id,
       client_id: job.client_id,
@@ -289,51 +258,21 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   if (!adminViewing) {
     await Promise.all([
       clientRel?.email ? sendRevisionRequestEmail(clientRel.email, clientRel.name, job.name, round, job.client_id, job.id) : Promise.resolve(),
-      sendAdminRevisionRequestedEmail(clientRel?.name || 'Your client', `${job.name} — ${deliverable.title}`, round, request, job.id, job.client_id, newRevision?.id),
+      sendAdminRevisionRequestedEmail(requestedBy ? `${requestedBy} (${clientRel?.name || 'your client'})` : clientRel?.name || 'Your client', `${job.name} — ${file.original_name}`, round, request, job.id, job.client_id, newRevision?.id),
     ])
   }
 
   emitAssistantEvent(admin, {
     kind: 'client_action',
     key: `client_action:revision:${deliverableId}:${round}`,
-    subject: `${clientRel?.name || 'A client'} requested changes on "${deliverable.title}" for ${job.name} (round ${round}): ${request.slice(0, 140)}`,
+    subject: `${clientRel?.name || 'A client'} requested changes on "${file.original_name}" (${deliverable.title}) for ${job.name} (round ${round}): ${request.slice(0, 140)}`,
     severity: 'high',
     urgent: true,
-    detail: { job_id: job.id, deliverable_id: deliverableId, round },
+    detail: { job_id: job.id, deliverable_id: deliverableId, delivery_file_id: file.id, round },
   })
 
   revalidatePath('/portal/')
   return { success: true }
-}
-
-export async function markViewed(deliveryFileId: string, jobId: string, portalToken: string) {
-  const admin = createAdminClient()
-  if (!admin) return
-
-  const client = await resolveClient(admin, portalToken)
-  if (!client) return
-  const job = await authorizeJob(admin, jobId, client.id)
-  if (!job) return
-
-  const { data: file } = await admin
-    .from('delivery_files')
-    .select('delivery_status, original_name, deliverables(job_id)')
-    .eq('id', deliveryFileId)
-    .single()
-  const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
-  if (!file || fileJobId !== jobId) return
-  if (file.delivery_status !== 'sent') return
-
-  const adminViewing = await isAdminViewing()
-  // Don't mark as viewed or notify when the studio owner is the one viewing.
-  if (adminViewing) return
-
-  const clientRel = job.clients as unknown as { name: string } | null
-  await Promise.all([
-    admin.from('delivery_files').update({ delivery_status: 'viewed', viewed_at: new Date().toISOString() }).eq('id', deliveryFileId),
-    admin.from('notifications').insert({ title: 'Portal Viewed', message: `Client viewed delivery for "${job.name}"`, type: 'portal_viewed', job_id: jobId, client_id: job.client_id }),
-    sendAdminDeliveryViewedEmail(clientRel?.name || 'Your client', job.name, file.original_name || 'a delivery file', jobId, job.client_id),
-  ])
 }
 
 // Every file of a job the client has just seen, in one call: one status

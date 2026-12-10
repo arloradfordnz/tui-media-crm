@@ -9,6 +9,7 @@ import { sendProposalToClient } from '@/lib/send-to-client'
 import { emitAssistantEvent } from '@/lib/tui/events'
 import { isAdminViewing } from '@/lib/admin-ip'
 import { brandIdentity, resolveBrand } from '@/lib/brand'
+import { ADMIN_EMAIL } from '@/lib/app-config'
 
 export async function createProposal(jobId: string) {
   const supabase = await createServerSupabaseClient()
@@ -21,7 +22,10 @@ export async function createProposal(jobId: string) {
 
   if (!job) return { error: 'Job not found.' }
 
-  const { data: existing } = await supabase.from('proposals').select('id').eq('job_id', jobId).single()
+  // limit(1), not single(): single() errors when nothing matches (fine) but
+  // also when two rows do, which then made a third.
+  const { data: existingRows } = await supabase.from('proposals').select('id').eq('job_id', jobId).order('created_at', { ascending: true }).limit(1)
+  const existing = existingRows?.[0]
   if (existing) {
     redirect(`/dashboard/jobs/${jobId}/proposal/${existing.id}`)
   }
@@ -40,7 +44,7 @@ export async function createProposal(jobId: string) {
     services,
     total_value: job.quote_value || 0,
     inclusions: 'Filming on location\nEditing and colour grading\nLicensed music and captions\nTwo rounds of changes on each video\nFinal videos delivered through your client portal',
-    payment_terms: `50% deposit to lock in the shoot date, then the rest on delivery. Invoices are due within 14 days by bank transfer. ${id.gstNote} This price is good for 30 days.`,
+    payment_terms: `50% deposit to lock in the shoot date, then the rest on delivery. Invoices are due within 7 days by bank transfer. ${id.gstNote} This price is good for 30 days.`,
   }).select('id').single()
 
   if (error || !proposal) return { error: error?.message || 'Failed to create proposal.' }
@@ -62,12 +66,11 @@ export async function updateProposal(prevState: { error?: string } | undefined, 
   const priceSuffix = ((formData.get('priceSuffix') as string) || '').trim()
 
   const supabase = await createServerSupabaseClient()
-  const { data: proposal } = await supabase.from('proposals').select('job_id').eq('id', proposalId).single()
+  const { data: proposal } = await supabase.from('proposals').select('job_id, status').eq('id', proposalId).single()
   if (!proposal) return { error: 'Proposal not found.' }
 
   // Only a draft can change: once it is sent the client has seen those figures.
-  const { data: current } = await supabase.from('proposals').select('status').eq('id', proposalId).single()
-  if (current?.status !== 'draft') return { error: 'This proposal has been sent, so it can no longer be changed.' }
+  if (proposal.status !== 'draft') return { error: 'This proposal has been sent, so it can no longer be changed.' }
 
   const { error: updateError } = await supabase.from('proposals').update({
     cover_note: coverNote || null,
@@ -113,17 +116,27 @@ export async function acceptProposal(token: string) {
 
   const job = proposal.jobs as unknown as { id: string; name: string; client_id: string; clients: { name: string; email: string | null } }
 
-  await supabase.from('proposals').update({ status: 'accepted', responded_at: new Date().toISOString() }).eq('id', proposal.id)
+  // Conditional on still being 'sent', and checked: a double-click (or two
+  // tabs) both passed the status read above, and each went on to book the job
+  // and send the acceptance email. Only the request that flips the row goes on.
+  const { data: flipped, error: acceptError } = await supabase
+    .from('proposals')
+    .update({ status: 'accepted', responded_at: new Date().toISOString() })
+    .eq('id', proposal.id)
+    .eq('status', 'sent')
+    .select('id')
+  if (acceptError) return { error: "Couldn't accept the proposal. Please try again." }
+  if (!flipped?.length) return {}
+
   // When the client is choosing between packages there is no single price to
   // carry onto the job, so only the status moves.
   const picksPackage = proposal.pricing_mode === 'options'
-  await supabase.from('jobs').update(picksPackage ? { status: 'booked' } : { status: 'booked', quote_value: proposal.total_value }).eq('id', proposal.job_id)
-
-  await supabase.from('activities').insert({ action: 'proposal_accepted', details: `Proposal accepted for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id })
-  await supabase.from('notifications').insert({ title: 'Proposal Accepted!', message: `${job.clients.name} accepted the proposal for "${job.name}"`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id })
-
-  // Notify admin via email — use first authenticated user's metadata or a fixed address
-  await sendProposalAcceptedEmail('hello@tuimedia.nz', job.clients.name, job.name)
+  await Promise.all([
+    supabase.from('jobs').update(picksPackage ? { status: 'booked' } : { status: 'booked', quote_value: proposal.total_value }).eq('id', proposal.job_id),
+    supabase.from('activities').insert({ action: 'proposal_accepted', details: `Proposal accepted for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id }),
+    supabase.from('notifications').insert({ title: 'Proposal Accepted!', message: `${job.clients.name} accepted the proposal for "${job.name}"`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id }),
+    sendProposalAcceptedEmail(ADMIN_EMAIL, job.clients.name, job.name),
+  ])
 
   // Won work. Also the moment a proposals_awaiting_response flag stops being
   // true, which the next sweep resolves on its own.
@@ -153,9 +166,21 @@ export async function declineProposal(token: string) {
 
   const job = proposal.jobs as unknown as { name: string; client_id: string }
 
-  await supabase.from('proposals').update({ status: 'declined', responded_at: new Date().toISOString() }).eq('id', proposal.id)
-  await supabase.from('activities').insert({ action: 'proposal_declined', details: `Proposal declined for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id })
-  await supabase.from('notifications').insert({ title: 'Proposal Declined', message: `Proposal for "${job.name}" was declined`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id })
+  // Same conditional flip as acceptProposal, so a decline can never overwrite
+  // an accept that landed a moment earlier.
+  const { data: flipped, error: declineError } = await supabase
+    .from('proposals')
+    .update({ status: 'declined', responded_at: new Date().toISOString() })
+    .eq('id', proposal.id)
+    .eq('status', 'sent')
+    .select('id')
+  if (declineError) return { error: "Couldn't decline the proposal. Please try again." }
+  if (!flipped?.length) return {}
+
+  await Promise.all([
+    supabase.from('activities').insert({ action: 'proposal_declined', details: `Proposal declined for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id }),
+    supabase.from('notifications').insert({ title: 'Proposal Declined', message: `Proposal for "${job.name}" was declined`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id }),
+  ])
 
   // Losing one is worth knowing about promptly too, while the reasons are
   // still askable.

@@ -8,7 +8,7 @@ import { checkPassword } from '@/lib/password-strength'
 import { breachCount } from '@/lib/pwned'
 import { sendAdminPortalSetUpEmail } from '@/lib/email'
 
-const isPortalRole = (r: unknown) => r === 'client' || r === 'marketer'
+const isPortalRole = (r: unknown) => r === 'client'
 
 export type SetPasswordState =
   | {
@@ -54,7 +54,7 @@ export async function setPortalPassword(_prev: SetPasswordState, formData: FormD
     if (error || !data.user) {
       return { error: 'That link has expired or has already been used.', expired: true }
     }
-    // These links are only ever minted for client and marketer accounts.
+    // These links are only ever minted for client portal accounts.
     // Anything else is not ours to finish here.
     if (!isPortalRole(data.user.app_metadata?.role)) {
       await supabase.auth.signOut()
@@ -94,16 +94,18 @@ export async function setPortalPassword(_prev: SetPasswordState, formData: FormD
     try {
       const admin = createAdminClient()
       const { data: link } = admin
-        ? await admin.from('client_users').select('client_id, clients(name, contact_person)').eq('user_id', userId).maybeSingle()
+        ? await admin.from('client_users').select('client_id, name, is_primary, clients(name, contact_person)').eq('user_id', userId).maybeSingle()
         : { data: null }
       const c = (Array.isArray(link?.clients) ? link?.clients[0] : link?.clients) as { name: string; contact_person: string | null } | null | undefined
-      if (link?.client_id && c) await sendAdminPortalSetUpEmail(c.name, c.contact_person, link.client_id as string)
+      // An extra portal person is named, not the client's main contact.
+      const person = link && !link.is_primary && link.name ? (link.name as string) : c?.contact_person ?? null
+      if (link?.client_id && c) await sendAdminPortalSetUpEmail(c.name, person, link.client_id as string)
     } catch (err) {
       console.error('[portal-auth] setup notice failed:', err)
     }
   }
 
-  redirect(role === 'marketer' ? '/marketing' : '/portal/me')
+  redirect('/portal/me')
 }
 
 export type ResetRequestState = { sent?: boolean; error?: string } | undefined
@@ -144,29 +146,19 @@ export async function requestPortalPasswordReset(
   )
   if (!user) return { sent: true }
 
-  if (user.app_metadata?.role === 'marketer') {
-    const sent = await emailPortalPasswordLink(admin, {
-      email,
-      name: (user.user_metadata?.name as string | undefined) ?? '',
-      kind: 'reset',
-      audience: 'marketer',
-    })
-    if (!sent.ok) console.error('[portal reset]', sent.error)
-    return { sent: true }
-  }
-
   // client_users, not the token's claim, decides which client this is.
   const { data: link } = await admin
     .from('client_users')
-    .select('client_id, clients(name, contact_person)')
+    .select('client_id, name, is_primary, clients(name, contact_person)')
     .eq('user_id', user.id)
     .maybeSingle()
   if (!link) return { sent: true }
   const client = link.clients as unknown as { name: string; contact_person: string | null } | null
+  const personName = !link.is_primary && link.name ? (link.name as string) : null
 
   const sent = await emailPortalPasswordLink(admin, {
     email,
-    name: client?.contact_person || client?.name || '',
+    name: personName || client?.contact_person || client?.name || '',
     clientId: link.client_id as string,
     kind: 'reset',
   })

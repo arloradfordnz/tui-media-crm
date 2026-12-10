@@ -1,27 +1,17 @@
 // The attention model: what actually needs Arlo today, as typed buckets.
 //
-// This logic already existed — buried inside buildSnapshot() in
-// lib/assistant-agent.ts, where it was computed on every inbound text and
-// shipped to Telegram as prose. The dashboard, meanwhile, fetched today's
-// shoots, upcoming events and recent activity and rendered none of them.
-// So the app was doing the work twice and showing it once, in the surface
-// you read second.
+// One place that decides what is urgent, so every surface that shows it
+// agrees.
 //
 // Everything here is CRM-only: Supabase queries and pure functions, no Xero
 // and no IMAP. That is deliberate. Those are slow, uncached on cold start and
 // fail independently, and blocking first paint on them is what made the
 // dashboard feel dead. Xero-derived figures load separately behind Suspense.
-//
-// assistant-agent.ts is NOT yet rewired through this module. Phase 3 rebuilds
-// the assistant's context layer wholesale (tiering it micro/standard/sweep),
-// so pointing it here now would only mean moving it twice — and that file has
-// active work in it from another session.
 
 import { getContentBacklog, type ContentBacklog } from './content-backlog'
 import { createAdminClient } from './supabase-admin'
 import { MONTH_SETUP_KEY, type MonthSetupReport } from './month-setup'
 import { longDate, replyMailto } from './wedding-enquiry'
-import { stageOf, type LeadRow } from './leads'
 import { eventDay } from './shoot-pack'
 import { postsByWeek, slotsForWeek, weekStart, POSTS_PER_WEEK } from './instagram-slots'
 
@@ -138,7 +128,6 @@ export async function getAttention(
     dismissalsRes,
     monthSetupRes,
     weddingEnquiriesRes,
-    leadsRes,
     postsThisWeek,
   ] = await Promise.all([
     supabase
@@ -274,12 +263,6 @@ export async function getAttention(
       .gte('first_contact', shelfLife)
       .order('first_contact')
       .limit(10),
-    // The leads board, counted (lib/leads.ts works out each stage). { data:
-    // null } before the leads migration runs.
-    supabase
-      .from('leads')
-      .select('id, email, name, organisation, temperature, last_subject, last_in_at, last_out_at, messages_in, messages_out, follow_up_on, status, note, client_id, nudge_draft, nudge_drafted_at, clients(id, name, status)')
-      .eq('status', 'open'),
     // Tui Media's own Instagram posts this week, against two slots.
     postsByWeek(supabase, weekStart(todayISO), todayISO).catch(() => null),
   ])
@@ -474,31 +457,6 @@ export async function getAttention(
       },
       meta: daysAgo(w.first_contact, todayISO) === 0 ? 'today' : `${plural(daysAgo(w.first_contact, todayISO), 'day')} ago`,
     })
-  }
-
-  // ── Leads board ─────────────────────────────────────────────
-  // One row, not one per lead: there are a couple of hundred pitches, and the
-  // board is where they get worked. Replies count first because someone is
-  // waiting on those.
-  {
-    const staged = ((leadsRes?.data ?? []) as LeadRow[]).map((l) => stageOf(l, todayISO))
-    const replies = staged.filter((l) => l.stage === 'reply')
-    const nudges = staged.filter((l) => l.stage === 'nudge')
-    if (replies.length + nudges.length > 0) {
-      const parts = [
-        replies.length > 0 ? `${plural(replies.length, 'lead')} waiting on a reply` : null,
-        nudges.length > 0 ? `${nudges.length} due a nudge` : null,
-      ].filter(Boolean)
-      items.push({
-        id: 'leads',
-        key: `leads@${replies.map((l) => l.id).sort().join(',')}`,
-        kind: 'leads',
-        severity: replies.length > 0 ? 'due' : 'watch',
-        sentence: parts.join(', '),
-        action: { label: 'Open leads', href: '/dashboard/leads' },
-        meta: replies.length > 0 ? replies.slice(0, 3).map((l) => l.label).join(', ') : undefined,
-      })
-    }
   }
 
   // ── Instagram, two posts a week ─────────────────────────────

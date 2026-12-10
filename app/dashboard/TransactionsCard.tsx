@@ -27,9 +27,9 @@ function fmtTxDate(iso: string) {
 
 /**
  * The latest money movements, inside the money card under the chart, in the
- * same table as "Transactions" on Finance (app/dashboard/finance/
- * FinanceDashboard.tsx TxTable): same five columns, same arrows, badges and
- * amounts. Keep the two in step by eye; they are separate because Finance's
+ * same table as "Transactions" on Money (app/dashboard/money/
+ * MoneyDashboard.tsx TxTable): same five columns, same arrows, badges and
+ * amounts. Keep the two in step by eye; they are separate because Money's
  * carries paging, period totals and its own state.
  *
  * In `fill` mode the chart and this list share the card's spare height, so a
@@ -83,15 +83,18 @@ export default function TransactionsCard({ transactions: txs, fill = false }: { 
           {shown.map((tx, i) => (
             <tr key={tx.id + i} style={{ borderBottom: '1px solid var(--bg-border)' }}>
               <td style={{ padding: '8px 10px', color: 'var(--text-tertiary)', whiteSpace: 'nowrap', fontSize: 'var(--t-xs)' }}>{fmtTxDate(tx.date)}</td>
-              <td style={{ padding: '8px 10px', color: 'var(--text-primary)', maxWidth: 200 }}>
+              {/* width 100% + maxWidth 0: the description takes whatever the other
+                  columns leave and ellipsises, instead of its nowrap text
+                  pushing the amount out of a narrow card. */}
+              <td style={{ padding: '8px 10px', color: 'var(--text-primary)', width: '100%', maxWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   {tx.type === 'in'
                     ? <ArrowDownLeft style={{ width: 12, height: 12, color: 'var(--success)', flexShrink: 0 }} />
                     : <ArrowUpRight style={{ width: 12, height: 12, color: 'var(--danger)', flexShrink: 0 }} />}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tx.description}</span>
+                  <span title={tx.description} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tx.description}</span>
                 </div>
               </td>
-              <td className="tx-col-ref" style={{ padding: '8px 10px', color: 'var(--text-tertiary)', fontSize: 'var(--t-2xs)' }}>{tx.reference ?? '—'}</td>
+              <td className="tx-col-ref" title={tx.reference ?? undefined} style={{ padding: '8px 10px', color: 'var(--text-tertiary)', fontSize: 'var(--t-2xs)' }}>{tx.reference ?? '—'}</td>
               <td className="tx-col-status" style={{ padding: '8px 10px' }}>
                 <span style={{
                   fontSize: 'var(--t-2xs)', padding: '2px 7px', borderRadius: 999, fontWeight: 500,
@@ -114,7 +117,7 @@ export default function TransactionsCard({ transactions: txs, fill = false }: { 
     <div className={`tx-block${fill ? ' tx-fill' : ''}`}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <span style={{ fontSize: 'var(--t-xs)', color: 'var(--text-tertiary)', fontWeight: 500 }}>Recent transactions</span>
-        <Link href="/dashboard/finance" style={{ fontSize: 'var(--t-xs)', color: 'var(--accent)' }}>All</Link>
+        <Link href="/dashboard/money" className="hit-pad" style={{ fontSize: 'var(--t-xs)', color: 'var(--accent)' }}>All</Link>
       </div>
       {transactions.length === 0 ? (
         <p style={{ fontSize: 'var(--t-sm)', color: 'var(--text-tertiary)', padding: '12px 0' }}>

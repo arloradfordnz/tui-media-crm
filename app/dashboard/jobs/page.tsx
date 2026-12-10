@@ -1,6 +1,6 @@
 import { Suspense } from 'react'
 import { createServerSupabaseClient } from '@/lib/supabase'
-import { formatNZD, formatDate, getInitials, statusLabel, stripJobPrefix } from '@/lib/format'
+import { formatNZD, formatDate, getInitials, stripJobPrefix } from '@/lib/format'
 
 function formatHours(seconds: number): string {
   const h = seconds / 3600
@@ -11,6 +11,7 @@ import Link from 'next/link'
 import SearchInput from '@/components/SearchInput'
 import FilterTabs from '@/components/FilterTabs'
 import QuickStatus from './QuickStatus'
+import { clientTypeLabel } from '@/lib/client-fields'
 
 const JOB_STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
@@ -30,7 +31,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
 
   let query = supabase
     .from('jobs')
-    .select('id, name, job_type, status, shoot_date, quote_value, created_at, client_id, clients(id, name)')
+    .select('id, name, job_type, status, shoot_date, quote_value, created_at, client_id, clients(id, name, client_category, is_volunteer)')
     .order('shoot_date', { ascending: false })
 
   if (statusFilter === 'archived') query = query.eq('status', 'archived')
@@ -110,17 +111,18 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           <table className="w-full record-table">
             <thead>
               <tr>
-                <th className="table-header text-left">Client &amp; Job</th>
-                <th className="table-header text-left">Shoot Date</th>
-                <th className="table-header text-left">Type</th>
-                <th className="table-header text-right">Value</th>
-                <th className="table-header text-right">Time</th>
-                <th className="table-header text-right">Status</th>
+                <th className="table-header text-left" style={{ width: '31%' }}>Client &amp; Job</th>
+                <th className="table-header text-left" style={{ width: '12%' }}>Shoot Date</th>
+                <th className="table-header text-left" style={{ width: '22%' }}>Type</th>
+                <th className="table-header text-right" style={{ width: '12%' }}>Value</th>
+                <th className="table-header text-right col-wide-only" style={{ width: '9%' }}>Time</th>
+                <th className="table-header text-right" style={{ width: '14%' }}>Status</th>
               </tr>
             </thead>
             <tbody>
               {(jobs ?? []).map((j) => {
-                const client = j.clients as unknown as { id: string; name: string }
+                const client = j.clients as unknown as { id: string; name: string; client_category: string | null; is_volunteer: boolean | null }
+                const typeLabel = clientTypeLabel(client.client_category, !!client.is_volunteer)
                 return (
                   <tr key={j.id} className="table-row">
                     {/* Client first, job second, and only one of each in the
@@ -147,18 +149,19 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                         >
                           {getInitials(client.name)}
                         </Link>
-                        <Link href={`/dashboard/jobs/${j.id}`} className="job-identity-text">
+                        <Link href={`/dashboard/jobs/${j.id}`} className="job-identity-text row-link">
                           <span className="job-identity-client">{client.name}</span>
                           <span className="job-identity-job">{stripJobPrefix(j.name)}</span>
                         </Link>
                       </div>
                     </td>
                     <td className="px-4 py-4 text-sm" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{j.shoot_date ? formatDate(j.shoot_date) : <span className="cell-empty">—</span>}</td>
+                    {/* The client's type, the same pill as on the Clients list. */}
                     <td className="px-4 py-4" data-role="secondary">
-                      {j.job_type && <span className="badge badge-muted">{statusLabel(j.job_type)}</span>}
+                      {typeLabel ? <span className="badge badge-accent">{typeLabel}</span> : <span className="cell-empty">—</span>}
                     </td>
                     <td className="px-4 py-4 text-sm text-right" data-role="secondary" style={{ color: 'var(--text-primary)' }}>{j.quote_value ? formatNZD(j.quote_value) : <span className="cell-empty">—</span>}</td>
-                    <td className="px-4 py-4 text-sm text-right" data-role="secondary" style={{ color: 'var(--text-tertiary)' }}>
+                    <td className="px-4 py-4 text-sm text-right col-wide-only" data-role="secondary" style={{ color: 'var(--text-tertiary)' }}>
                       <Suspense fallback={<span className="cell-empty">—</span>}>
                         <JobTime totals={timePromise} jobId={j.id} />
                       </Suspense>

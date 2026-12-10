@@ -1,11 +1,11 @@
 import { Resend } from 'resend'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
+import { APP_URL, ADMIN_EMAIL } from '@/lib/app-config'
 import { brandIdentity, portalAuthHref, resolveBrand, type BrandIdentity } from '@/lib/brand'
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null
 
 const FROM = process.env.EMAIL_FROM || 'Tui Media <noreply@dashboard.tuimedia.nz>'
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
 
 /* The sending ADDRESS never changes (it is the verified Resend domain); only
    the display name in front of it follows the client's brand. */
@@ -82,13 +82,10 @@ function esc(v: string) {
   return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-// Use service-level Supabase client for logging (works in any context, no cookies needed)
-function getLogClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  if (!url || !key) return null
-  return createClient(url, key)
-}
+// Service-role client for logging and brand lookups: works in any context
+// (cron, public portal, server action) with no cookies. The anon-key fallback
+// this used to have could never write: email_logs is admin-only under RLS.
+const getLogClient = createAdminClient
 
 async function logEmail({
   to,
@@ -169,7 +166,7 @@ async function send({
   brand?: string | null
   attachments?: { filename: string; content: string }[]
   rethrow?: boolean
-}) {
+}): Promise<boolean> {
   const branded = typeof subjectIn === 'function' || typeof htmlIn === 'function'
   const id = !branded ? TUI : brand !== undefined ? brandIdentity(brand) : await lookupBrand(clientId, jobId)
   const subject = typeof subjectIn === 'function' ? subjectIn(id) : subjectIn
@@ -178,7 +175,7 @@ async function send({
     console.log(`[email skipped] No RESEND_API_KEY — would have sent to ${to}: ${subject}`)
     await logEmail({ to, subject, type, status: 'failed', error: 'No RESEND_API_KEY configured', clientId, jobId })
     if (rethrow) throw new Error('Email not configured — RESEND_API_KEY is missing.')
-    return
+    return false
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -186,11 +183,13 @@ async function send({
     if (attachments && attachments.length) payload.attachments = attachments
     await resend.emails.send(payload)
     await logEmail({ to, subject, type, status: 'sent', clientId, jobId })
+    return true
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err)
     console.error('[email error]', err)
     await logEmail({ to, subject, type, status: 'failed', error: errorMessage, clientId, jobId })
     if (rethrow) throw err
+    return false
   }
 }
 
@@ -207,7 +206,7 @@ const BRIEFING_SIGNOFF = `
 
 const NO_REPLY = `
   <div style="border-top:1px solid ${C.rule};margin-top:36px;padding-top:20px;">
-    <p style="color:${C.faint};font-size:13px;line-height:1.55;margin:0;">This is an automated message, so there is no one at the other end of a reply. If you need to get in touch, email <a href="mailto:hello@tuimedia.nz" style="color:${C.ink};text-decoration:underline;">hello@tuimedia.nz</a></p>
+    <p style="color:${C.faint};font-size:13px;line-height:1.55;margin:0;">This is an automated message, so there is no one at the other end of a reply. If you need to get in touch, email <a href="mailto:${ADMIN_EMAIL}" style="color:${C.ink};text-decoration:underline;">${ADMIN_EMAIL}</a></p>
   </div>
 `
 
@@ -216,7 +215,7 @@ function headerLogo(id: BrandIdentity) {
   /* Same 140px width as Tui Media's lockup; the wordmark is wider, so shorter. */
   const w = 140
   const hh = id.brand === 'tui_media' ? 29 : Math.round((w * id.logo.height) / id.logo.width)
-  return `<img src="https://dashboard.tuimedia.nz${id.logo.onDark}" alt="${id.displayName}" width="${w}" height="${hh}" style="display:block;border:0;outline:none;text-decoration:none;" />`
+  return `<img src="${APP_URL}${id.logo.onDark}" alt="${id.displayName}" width="${w}" height="${hh}" style="display:block;border:0;outline:none;text-decoration:none;" />`
 }
 
 /** The one plain invoicing line, for brands whose invoices carry another name. */
@@ -245,7 +244,7 @@ function wrap(body: string, signoff = SIGNOFF, preheader?: string, id: BrandIden
         font-style: normal;
         font-weight: 200 800;
         font-display: swap;
-        src: url(https://dashboard.tuimedia.nz/fonts/bricolage-grotesque-latin.woff2) format('woff2');
+        src: url(${APP_URL}/fonts/bricolage-grotesque-latin.woff2) format('woff2');
       }
       :root { color-scheme: dark only; supported-color-schemes: dark only; }
       html, body { background:${C.paper} !important; margin:0 !important; padding:0 !important; }
@@ -344,7 +343,7 @@ function toArloRadford(html: string) {
 
 function wrapArloRadford(body: string, signoff: string, preheader?: string) {
   const id = brandIdentity('arlo_radford')
-  const ASSETS = 'https://dashboard.tuimedia.nz'
+  const ASSETS = APP_URL
   const preheaderHtml = preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:${AR.paper};font-size:1px;line-height:1px;">${preheader}${'&#847;&zwnj;&nbsp;'.repeat(30)}</div>`
     : ''
@@ -413,10 +412,6 @@ function wrapArloRadford(body: string, signoff: string, preheader?: string) {
 // Placeholders: {{clientName}} {{jobName}} {{round}} {{portalUrl}} {{proposalUrl}}
 
 const TEMPLATES: Record<string, { subject: string; body: string }> = {
-  welcome: {
-    subject: 'Welcome to {{brandName}}',
-    body: "Good to have you on board. I'll be in touch shortly to chat through your project and next steps.\n\nIf you've got any questions before then, just reply to hello@tuimedia.nz.",
-  },
   proposal: {
     subject: 'Proposal for {{jobName}}',
     body: "I've put together a proposal for {{jobName}}. It's all in the link below, including pricing and what's covered.\n\nLet me know if you want to tweak anything.",
@@ -465,6 +460,14 @@ function replacePlaceholders(text: string, vars: Record<string, string>): string
   return result
 }
 
+/** The same, for text that becomes HTML. Client and job names reach these
+ *  templates from public forms (an enquiry's business name is the client's
+ *  name), so they were going into the email as markup: a name with a tag in
+ *  it rendered as that tag. Subjects are plain text and use the unescaped one. */
+function replacePlaceholdersHtml(text: string, vars: Record<string, string>): string {
+  return replacePlaceholders(text, Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, esc(v)])))
+}
+
 function bodyToHtml(body: string): string {
   return body
     .split('\n\n')
@@ -495,7 +498,7 @@ export async function sendPortalDeliveryEmail(to: string, clientName: string, jo
   const tpl = getTemplate('delivery')
   const vars = { clientName, jobName, portalUrl }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   await send({
     to,
@@ -517,7 +520,7 @@ export async function sendApprovalConfirmationEmail(to: string, clientName: stri
   const tpl = getTemplate('approval')
   const vars = { clientName, jobName }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   await send({
     to,
@@ -537,7 +540,7 @@ export async function sendRevisionRequestEmail(to: string, clientName: string, j
   const tpl = getTemplate('revision')
   const vars = { clientName, jobName, round: String(round) }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   await send({
     to,
@@ -568,7 +571,7 @@ export async function sendRevisionResponseEmail(
   const tpl = getTemplate(type)
   const vars = { clientName, jobName, round: String(round) }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   const replyBlock = (id: BrandIdentity) => reply?.trim()
     ? quote(`Note from ${id.shortName}`, esc(reply.trim()))
@@ -593,7 +596,7 @@ export async function sendProposalEmail(to: string, clientName: string, jobName:
   const tpl = getTemplate('proposal')
   const vars = { clientName, jobName, proposalUrl }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   await send({
     to,
@@ -602,27 +605,15 @@ export async function sendProposalEmail(to: string, clientName: string, jobName:
     type: 'proposal',
     clientId,
     jobId,
+    // The caller reports whether the client was emailed, so a failure has to
+    // reach it. Swallowed here, "sent and emailed" showed for every bounce.
+    rethrow: true,
     html: (id) => wrapFor(id, `
       ${buildGreeting(clientName, id)}
       ${bodyToHtml(bodyText)}
       ${invoiceLine(id)}
       ${button(proposalUrl, 'View the proposal')}
       ${plainLink(proposalUrl)}
-    `),
-  })
-}
-
-export async function sendWelcomeEmail(to: string, clientName: string, clientId?: string, brand?: string | null) {
-  const tpl = getTemplate('welcome')
-  await send({
-    to,
-    subject: (id) => replacePlaceholders(tpl.subject, { clientName, brandName: id.displayName }),
-    brand,
-    type: 'welcome',
-    clientId,
-    html: (id) => wrapFor(id, `
-      ${buildGreeting(clientName, id)}
-      ${bodyToHtml(replacePlaceholders(tpl.body, { clientName, brandName: id.displayName }))}
     `),
   })
 }
@@ -659,15 +650,6 @@ const NZ_TZ = 'Pacific/Auckland'
 
 function fmtShortDate(d: string) {
   return new Date(d).toLocaleDateString('en-NZ', { timeZone: NZ_TZ, weekday: 'short', day: 'numeric', month: 'short' })
-}
-
-function section(label: string, content: string) {
-  return `
-    <div style="border-top:1px solid ${C.rule};margin-top:28px;padding-top:20px;">
-      <p style="color:${C.faint};font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;margin:0 0 14px;">${label}</p>
-      ${content}
-    </div>
-  `
 }
 
 /* A card. Solid --surface, no border, no shadow, cornered at --radius — the
@@ -841,7 +823,7 @@ export function renderWeeklyBriefing(data: WeeklyBriefingData): { subject: strin
     ${calendarCard}
     ${moneyCard}
     ${revisionsCard}
-    ${button('https://dashboard.tuimedia.nz', 'Open the dashboard')}
+    ${button(APP_URL, 'Open the dashboard')}
   `, BRIEFING_SIGNOFF, preheader)
 
   return { subject, html }
@@ -850,17 +832,17 @@ export function renderWeeklyBriefing(data: WeeklyBriefingData): { subject: strin
 /** Build it and send it. Split so the render can be checked without mailing. */
 export async function sendWeeklyBriefingEmail(data: WeeklyBriefingData) {
   const { subject, html } = renderWeeklyBriefing(data)
-  await send({ to: 'hello@tuimedia.nz', subject, html, type: 'weekly_briefing' })
+  await send({ to: ADMIN_EMAIL, subject, html, type: 'weekly_briefing' })
 }
 
-const ADMIN_INBOX = 'hello@tuimedia.nz'
+const ADMIN_INBOX = ADMIN_EMAIL
 
 export async function sendAdminDeliveryViewedEmail(clientName: string, jobName: string, fileName: string, jobId?: string, clientId?: string) {
   const subject = `Client viewed delivery — ${jobName}`
   const html = wrap(`
     ${heading('Kia ora Arlo,')}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> just opened the portal and viewed <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>.</p>
-    ${button('https://dashboard.tuimedia.nz/dashboard/jobs', 'Open the dashboard')}
+    ${button(`${APP_URL}/dashboard/jobs`, 'Open the dashboard')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_delivery_viewed', clientId, jobId })
 }
@@ -870,7 +852,7 @@ export async function sendAdminFileDownloadedEmail(clientName: string, jobName: 
   const html = wrap(`
     ${heading('Kia ora Arlo,')}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> just downloaded <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>.</p>
-    ${button('https://dashboard.tuimedia.nz/dashboard/jobs', 'Open the dashboard')}
+    ${button(`${APP_URL}/dashboard/jobs`, 'Open the dashboard')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_file_downloaded', clientId, jobId })
 }
@@ -880,7 +862,7 @@ export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName
   const html = wrap(`
     ${heading('Kia ora Arlo,')}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> has approved <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>.</p>
-    ${button('https://dashboard.tuimedia.nz/dashboard/jobs', 'Open the dashboard')}
+    ${button(`${APP_URL}/dashboard/jobs`, 'Open the dashboard')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_delivery_approved', clientId, jobId })
 }
@@ -957,7 +939,7 @@ export async function sendAdminDocumentSignedEmail(clientName: string, docName: 
       <p style="color:${C.faint};font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;margin:0 0 10px;">Signature</p>
       <p style="color:${C.ink};font-size:24px;font-weight:600;letter-spacing:-0.01em;line-height:1.3;margin:0;font-family:'Bricolage Grotesque','Helvetica Neue',Helvetica,Arial,sans-serif;">${safeSignature}</p>
     </div>
-    ${button('https://dashboard.tuimedia.nz/dashboard/documents', 'Open the dashboard')}
+    ${button(`${APP_URL}/dashboard/documents`, 'Open the dashboard')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_document_signed', clientId })
 }
@@ -983,9 +965,9 @@ export async function sendDocumentToClientEmail({
   // without the dash, in the warmer voice of arloradford.nz.
   const subject = (id: BrandIdentity) => id.brand === 'tui_media' ? `${docName} — Tui Media` : `${docName} from Arlo Radford`
   const intro = (id: BrandIdentity) => id.brand === 'tui_media'
-    ? `Your ${template.toLowerCase()} is ready to view and sign. Click the button below to open it in your client portal — you can review the details and add your signature online. Let me know if anything needs changing.`
-    : `Your ${template.toLowerCase()} is ready to read and sign. It's in your portal at the button below, and you can sign it online in a minute. If anything needs changing, just let me know.`
-  const portalUrl = portalToken ? `https://dashboard.tuimedia.nz/portal/client/${portalToken}` : null
+    ? `Your ${esc(template.toLowerCase())} is ready to view and sign. Click the button below to open it in your client portal — you can review the details and add your signature online. Let me know if anything needs changing.`
+    : `Your ${esc(template.toLowerCase())} is ready to read and sign. It's in your portal at the button below, and you can sign it online in a minute. If anything needs changing, just let me know.`
+  const portalUrl = portalToken ? `${APP_URL}/portal/client/${portalToken}` : null
   const buttonSection = portalUrl ? button(portalUrl, 'View and sign the document') : ''
   const html = (id: BrandIdentity) => wrapFor(id, `
     ${buildGreeting(clientName, id)}
@@ -1002,40 +984,6 @@ export async function sendDocumentToClientEmail({
     clientId,
     rethrow: true,
   })
-}
-
-type LeadSummaryItem = {
-  prospectName: string
-  location: string
-  category: string
-  email: string | null
-  subject: string
-}
-
-export async function sendLeadFinderEmail(leads: LeadSummaryItem[], date: Date) {
-  const dayLabel = date.toLocaleDateString('en-NZ', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-
-  const leadsContent = leads.length === 0
-    ? `<p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">No new leads found today.</p>`
-    : leads.map((l, i) => `
-        <div style="margin:0 0 20px;">
-          <p style="color:${C.ink};font-size:15px;font-weight:600;margin:0 0 4px;">${i + 1}. ${esc(l.prospectName)}</p>
-          <p style="color:${C.muted};font-size:13px;margin:0 0 4px;">${esc(l.category)}${l.location ? ` &mdash; ${esc(l.location)}` : ''}</p>
-          <p style="color:${C.muted};font-size:13px;margin:0 0 4px;">To: <span style="color:${l.email ? C.ink : C.faint};">${esc(l.email || 'email not found')}</span></p>
-          <p style="color:${C.muted};font-size:13px;margin:0;">Subject: ${esc(l.subject)}</p>
-        </div>
-      `).join('')
-
-  const subject = `Kōtare — ${leads.length} new lead${leads.length !== 1 ? 's' : ''} found today`
-
-  const html = wrap(`
-    ${heading('Kōtare, daily leads')}
-    <p style="color:${C.faint};font-size:14px;margin:0;">${dayLabel}</p>
-    ${section(`${leads.length} New Lead${leads.length !== 1 ? 's' : ''} Found`, leadsContent)}
-    ${button('https://dashboard.tuimedia.nz/dashboard/outreach', 'Review the drafts')}
-  `, BRIEFING_SIGNOFF)
-
-  await send({ to: 'hello@tuimedia.nz', subject, html, type: 'lead_finder' })
 }
 
 export async function sendDeliveryReminderEmail(
@@ -1058,9 +1006,9 @@ export async function sendDeliveryReminderEmail(
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${opener}</p>
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">No rush at all. Whenever you're ready, you can approve it or send through any feedback straight from the portal.</p>
     ${button(portalUrl, 'Open your portal')}
-    <p style="color:${C.muted};font-size:13px;line-height:1.5;margin:16px 0 0;">If anything's unclear or you'd rather talk it through, email <a href="mailto:hello@tuimedia.nz" style="color:${C.ink};text-decoration:underline;">hello@tuimedia.nz</a>.</p>
+    <p style="color:${C.muted};font-size:13px;line-height:1.5;margin:16px 0 0;">If anything's unclear or you'd rather talk it through, email <a href="mailto:${ADMIN_EMAIL}" style="color:${C.ink};text-decoration:underline;">${ADMIN_EMAIL}</a>.</p>
   `)
-  await send({ to, subject, html, type: 'delivery_reminder', clientId, jobId, brand })
+  return send({ to, subject, html, type: 'delivery_reminder', clientId, jobId, brand })
 }
 
 // A retainer client with no shoot planned for the month (app/api/portal-reminders).
@@ -1070,10 +1018,10 @@ export async function sendShootPlanningReminderEmail(to: string, clientName: str
     ${buildGreeting(clientName, id)}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">We don't have a shoot booked in for <span style="color:${C.ink};">${esc(monthName)}</span> yet, and I'd like to get it locked in so your content for the month stays on track.</p>
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">Reply with a couple of days that suit you and I'll confirm one, or tell me if you'd rather skip this month.</p>
-    ${button('mailto:hello@tuimedia.nz?subject=' + encodeURIComponent(`${monthName} shoot`), 'Pick a date')}
-    <p style="color:${C.muted};font-size:13px;line-height:1.5;margin:16px 0 0;">Or email <a href="mailto:hello@tuimedia.nz" style="color:${C.ink};text-decoration:underline;">hello@tuimedia.nz</a> any time.</p>
+    ${button(`mailto:${ADMIN_EMAIL}?subject=` + encodeURIComponent(`${monthName} shoot`), 'Pick a date')}
+    <p style="color:${C.muted};font-size:13px;line-height:1.5;margin:16px 0 0;">Or email <a href="mailto:${ADMIN_EMAIL}" style="color:${C.ink};text-decoration:underline;">${ADMIN_EMAIL}</a> any time.</p>
   `)
-  await send({ to, subject, html, type: 'shoot_reminder', clientId, brand })
+  return send({ to, subject, html, type: 'shoot_reminder', clientId, brand })
 }
 
 // Two days after a proposal went out with no answer (app/api/portal-reminders).
@@ -1090,7 +1038,7 @@ export async function sendProposalFollowUpEmail(to: string, clientName: string, 
     ${button(proposalUrl, 'View the proposal')}
     ${plainLink(proposalUrl)}
   `)
-  await send({ to, subject, html, type: 'proposal_follow_up', clientId, jobId, brand })
+  return send({ to, subject, html, type: 'proposal_follow_up', clientId, jobId, brand })
 }
 
 // Two days after a contract was emailed and not signed (app/api/portal-reminders).
@@ -1106,14 +1054,14 @@ export async function sendContractFollowUpEmail(to: string, clientName: string, 
     ${invoiceLine(id)}
     ${button(portalUrl, 'Read and sign')}
   `)
-  await send({ to, subject, html, type: 'contract_follow_up', clientId, brand })
+  return send({ to, subject, html, type: 'contract_follow_up', clientId, brand })
 }
 
 export async function sendProposalAcceptedEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string) {
   const tpl = getTemplate('proposal_accepted')
   const vars = { clientName, jobName }
   const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholders(tpl.body, vars)
+  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
   await send({
     to,
@@ -1164,34 +1112,34 @@ export async function sendClientAccountSetupEmail({
   })
 }
 
-/** Login for the marketing team member: approved videos to view and download. */
-export async function sendMarketerAccountSetupEmail({
+/** Someone other than the main contact, added to a client's portal. */
+export async function sendPortalPersonInviteEmail({
   to,
   name,
+  clientName,
   setupUrl,
-  reset,
   clientId,
   brand,
 }: {
   to: string
   name: string
+  clientName: string
   setupUrl: string
-  reset?: boolean
   clientId?: string
   brand?: string | null
 }) {
   await send({
     to,
-    subject: (id) => reset ? `Reset your ${id.displayName} password` : `Your ${id.displayName} login`,
-    type: reset ? 'password_reset' : 'account_setup',
+    subject: (id) => `You've been added to the ${clientName} portal at ${id.displayName}`,
+    type: 'account_setup',
     clientId,
     brand,
     rethrow: true,
     html: (id) => wrap(
       `
       ${buildGreeting(name, id)}
-      <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${reset ? `Choose a new password for your ${id.displayName} login.` : `You now have a${id.displayName.startsWith('A') ? 'n' : ''} ${id.displayName} login. It opens the library of approved videos, ready to watch and download for marketing.`}</p>
-      <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">Choose a password to ${reset ? 'finish' : 'get started'}.</p>
+      <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">You now have a login to the ${esc(clientName)} portal. It is where their videos and photos arrive: you can watch them, download them and ask for changes.</p>
+      <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">Choose a password to get started.</p>
       ${button(setupUrl, 'Choose a password')}
       <p style="color:${C.faint};font-size:13px;line-height:1.55;margin:16px 0 0;">This link works once. If it has run out, press “Forgot your password?” at <a href="${APP_URL}${portalAuthHref('/portal/login', id.brand)}" style="color:${C.faint};text-decoration:underline;">${APP_URL.replace(/^https?:\/\//, '')}/portal/login</a> for a fresh one.</p>
       ${plainLink(setupUrl)}

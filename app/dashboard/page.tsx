@@ -26,7 +26,7 @@ export const maxDuration = 60
 // cold-start-uncached Xero chain, so the page you open most often was gated on
 // the slowest thing in the app.
 //
-// Revenue still lives on Finance, which is the page that owns it — the range
+// Revenue still lives on Money, which is the page that owns it — the range
 // control, the focus toggle, the table, the transactions. What comes back here
 // is a read-only six-month graph of in against out, and it is STREAMED inside
 // a <Suspense> rather than awaited, so the Xero chain can be as slow as it

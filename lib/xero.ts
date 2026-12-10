@@ -13,7 +13,7 @@
  */
 
 import { after } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 
 // Xero apps registered after 2 March 2026 can only request the new granular
 // scopes — the old broad `accounting.transactions.read` / `.reports.read`
@@ -43,11 +43,9 @@ function basicAuthHeader(): string {
 }
 
 function serviceClient() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false } },
-  )
+  const client = createAdminClient()
+  if (!client) throw new Error('Supabase service credentials are missing (SUPABASE_SERVICE_ROLE_KEY).')
+  return client
 }
 
 export function buildAuthUrl(state: string): string {
@@ -495,7 +493,10 @@ export async function fetchXeroSummary(): Promise<XeroSummary | null> {
   const nzDate = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' })
   const todayISO = nzDate(now)
   const [nzYear, nzMonth] = todayISO.split('-').map(Number)
-  const fromDate = new Date(nzYear, nzMonth - 1, 1).toISOString().slice(0, 10)
+  // Built as text, not through a local-time Date: toISOString() on local
+  // midnight rolls back a day anywhere east of UTC, so on an NZ machine the
+  // month-to-date window started on the last day of the previous month.
+  const fromDate = `${todayISO.slice(0, 7)}-01`
   const toDate = todayISO
 
   // Last month by the NZ calendar, in UTC arithmetic so the server's own
@@ -662,8 +663,8 @@ export function fetchXeroSummaryCached(): Promise<XeroSummary | null> {
 /** Cached fetchOutstandingInvoices — same stale-while-revalidate treatment, so
  *  the Money page does not pay a token refresh plus a REST round trip on every
  *  visit. */
-export function fetchOutstandingInvoicesCached(): Promise<XeroCreatedInvoice[]> {
-  return swrCached('outstanding-invoices', fetchOutstandingInvoices).then((r) => r ?? [])
+export function fetchOutstandingInvoicesCached(): Promise<XeroCreatedInvoice[] | null> {
+  return swrCached('outstanding-invoices', fetchOutstandingInvoices)
 }
 
 // ── Monthly profit and loss ───────────────────────────────────────────────────
@@ -1033,8 +1034,12 @@ export async function fetchPaidInvoiceTotals(): Promise<PaidContactTotal[] | nul
         account.account_id,
       )
       pageData = res.Invoices ?? []
-    } catch {
-      break
+    } catch (err) {
+      // Not `break`: totals from the pages that did load are too LOW, and the
+      // lifetime sync would write them over every client's real figure. No
+      // answer leaves the stored values alone.
+      console.error('[Xero] paid invoice totals failed on page', page, err)
+      return null
     }
     if (pageData.length === 0) break
     for (const inv of pageData) {
@@ -1231,7 +1236,7 @@ type XeroTaxProfile = { lineAmountTypes: 'Exclusive' | 'NoTax'; salesTaxType: st
 // a decade, and this sits in front of every invoice write.
 let taxProfileCache: XeroTaxProfile | null = null
 
-export async function getXeroTaxProfile(): Promise<XeroTaxProfile> {
+async function getXeroTaxProfile(): Promise<XeroTaxProfile> {
   if (taxProfileCache) return taxProfileCache
   const account = await getValidXeroAccount()
   if (!account || !account.account_id) throw new Error('Xero is not connected.')
@@ -1502,10 +1507,15 @@ export async function updateXeroInvoice(invoiceId: string, updates: {
   }
 }
 
-/** List outstanding ACCREC invoices (not yet paid). */
-export async function fetchOutstandingInvoices(): Promise<XeroCreatedInvoice[]> {
+/**
+ * List outstanding ACCREC invoices (not yet paid). Null when Xero is not
+ * connected or the read failed, never an empty list: [] went into the
+ * stale-while-revalidate cache as the truth, so one expired token blanked the
+ * Money page until the TTL ran out, and Tui told Arlo nothing was outstanding.
+ */
+export async function fetchOutstandingInvoices(): Promise<XeroCreatedInvoice[] | null> {
   const account = await getValidXeroAccount()
-  if (!account || !account.account_id) return []
+  if (!account || !account.account_id) return null
 
   try {
     const res = await xeroGet<{ Invoices?: XeroCreatedInvoice[] }>(
@@ -1514,8 +1524,9 @@ export async function fetchOutstandingInvoices(): Promise<XeroCreatedInvoice[]> 
       account.account_id,
     )
     return res.Invoices ?? []
-  } catch {
-    return []
+  } catch (err) {
+    console.error('[Xero] outstanding invoices failed:', err)
+    return null
   }
 }
 

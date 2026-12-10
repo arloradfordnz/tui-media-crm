@@ -9,6 +9,7 @@ import { keepScroll } from '@/lib/keep-scroll'
 import { formatNZD, formatDate, statusLabel, statusBadgeClass } from '@/lib/format'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import ProposalDocument, { parseServices, parseInclusions, priceHeadline, type PricingMode } from '@/components/ProposalDocument'
+import { APP_URL } from '@/lib/app-config'
 
 type ServiceLine = { description: string; amount: number }
 
@@ -66,8 +67,7 @@ export default function ProposalEditor({ proposal }: { proposal: ProposalData })
   const [confirmSpec, setConfirm] = useState<ConfirmSpec | null>(null)
 
   const isDraft = proposal.status === 'draft'
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
-  const proposalUrl = `${baseUrl}/proposal/${proposal.token}`
+  const proposalUrl = `${APP_URL}/proposal/${proposal.token}`
   const options = pricingMode === 'options'
   // Adding the lines up only makes sense when the client takes all of them.
   // When they pick one, the stored figure is the cheapest, shown as "From".

@@ -40,10 +40,6 @@ export type RouteResult = {
 
 const googleKey = () => process.env.GOOGLE_MAPS_API_KEY?.trim() || null
 
-export function placesProvider(): 'google' | 'osm' {
-  return googleKey() ? 'google' : 'osm'
-}
-
 const TIMEOUT = 8000
 const UA = 'TuiMediaCRM/1.0 (job locations)'
 

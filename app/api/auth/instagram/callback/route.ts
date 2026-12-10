@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
     if (!igUserId) return back('Instagram returned no user id.')
 
     const supabase = await createServerSupabaseClient()
-    await supabase.from('connected_accounts').upsert(
+    const { error: saveError } = await supabase.from('connected_accounts').upsert(
       {
         platform: 'instagram',
         account_id: igUserId,
@@ -90,6 +90,8 @@ export async function GET(req: NextRequest) {
       },
       { onConflict: 'platform,account_id', ignoreDuplicates: false },
     )
+    // Checked: a failed save used to land on "connected" with nothing stored.
+    if (saveError) return back(`Could not save the Instagram connection: ${saveError.message}`)
 
     const ok = NextResponse.redirect(new URL('/dashboard/analytics?ig_connected=1', req.url))
     ok.cookies.delete('ig_oauth_state')

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 import Anthropic from '@anthropic-ai/sdk'
 import { sendWeeklyBriefingEmail } from '@/lib/email'
 import { fetchXeroSummary } from '@/lib/xero'
 import { syncClientLifetimeValues } from '@/lib/lifetime-value'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
 import { addDays } from '@/lib/format'
+import { MODEL_FAST } from '@/lib/ai-models'
 
 const LAT = -41.2706
 const LNG = 173.2840
@@ -20,10 +21,9 @@ const WMO: Record<number, string> = {
 // Service-role client — the cron runs unauthenticated, and todos/events RLS only allows
 // authenticated reads, so the previous anon client returned empty arrays silently.
 function getServiceClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) throw new Error('Supabase service role credentials missing')
-  return createClient(url, key)
+  const client = createAdminClient()
+  if (!client) throw new Error('Supabase service role credentials missing')
+  return client
 }
 
 function isAuthorised(req: NextRequest) {
@@ -159,8 +159,9 @@ export async function GET(req: NextRequest) {
         } : null,
       }
       const message = await anthropic.messages.create({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 200,
+        model: MODEL_FAST,
+        output_config: { effort: 'low' },
+        max_tokens: 1024,
         system: `You are Arlo's advisor for Tui Media (videography/photography/marketing, sole operator, Nelson NZ). It is Monday morning and this is his one briefing for the whole week. Give 2-3 punchy sentences setting the week up: what to lead with, and what has to be done by Friday. Prioritise pending client revisions, overdue invoices, and prepping the shoots that are booked this week. Talk about the week, not today. NZ tone, no fluff, no markdown, no greeting, no em dashes.`,
         messages: [
           { role: 'user', content: JSON.stringify(snapshot) },

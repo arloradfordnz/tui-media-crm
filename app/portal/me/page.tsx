@@ -23,6 +23,9 @@ const signedInClient = cache(async () => {
     .select('id, name, contact_person, portal_token, brand')
     .eq('id', session.clientId)
     .single()
+  // An extra portal person is greeted by their own name, not the main
+  // contact's. contact_person is only used for the greeting.
+  if (client && session.personName) client.contact_person = session.personName
   return { session, client: client ?? null }
 })
 
@@ -47,7 +50,6 @@ export default async function PortalMePage() {
     const user = await getVerifiedUser()
     if (!user) redirect('/portal/login')
     if (user.app_metadata?.role === 'admin') redirect('/dashboard')
-    if (user.app_metadata?.role === 'marketer') redirect('/marketing')
     redirect('/portal/login?error=account')
   }
 

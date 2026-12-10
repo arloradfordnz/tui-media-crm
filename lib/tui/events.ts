@@ -1,5 +1,14 @@
 import { after } from 'next/server'
-import type { FlagKind } from '@/lib/tui/flags'
+// The kinds of row in assistant_flags. Only 'client_action' is written now
+// (by emitAssistantEvent below); the rest are kept so older rows still type.
+type FlagKind =
+  | 'client_action'
+  | 'overdue_task'
+  | 'stalled_job'
+  | 'missed_deadline'
+  | 'unprepped_shoot'
+  | 'content_backlog'
+  | 'overdue_invoice'
 
 // Push, not poll.
 //

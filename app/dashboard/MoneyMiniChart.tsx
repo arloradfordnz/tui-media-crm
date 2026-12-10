@@ -21,11 +21,11 @@ const fmtBig = (n: number) =>
  * passing the width through means the SVG is drawn at the size it is
  * displayed, 1:1, so text stays text-sized. When the column is too narrow for
  * every month, months are CUT from the left rather than squeezed — the same
- * trade the Finance chart makes, because four readable months beat six
+ * trade the Money chart makes, because four readable months beat six
  * illegible ones.
  *
  * **The figures click.** In and Out isolate their own line, exactly as they do
- * on Finance. Two figures that look identical to the ones on another page but
+ * on Money. Two figures that look identical to the ones on another page but
  * do nothing when pressed is worse than not having them, and the whole reason
  * to isolate a line is to read it against the other — so the other is dimmed,
  * never hidden. Net is not a line on the chart, so it is not a button.
@@ -65,7 +65,7 @@ export default function MoneyMiniChart({
 
   const [focus, setFocus] = useState<'primary' | 'comparison' | null>(null)
 
-  // Tighter than Finance's 96px: this column is narrower, and six months at
+  // Tighter than Money's 96px: this column is narrower, and six months at
   // 60px each still clears the ~340px where the panel starts being usable.
   const PX_PER_POINT = 60
   const AXIS_W = 44

@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-import { getAuthUser } from '@/lib/supabase-admin'
+import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
 import { exchangeCodeForToken, listConnections, accessTokenExpiry } from '@/lib/xero'
 
 export const dynamic = 'force-dynamic'
 
 function errorRedirect(req: NextRequest, msg: string): NextResponse {
-  const url = new URL('/dashboard/finance', req.url)
+  const url = new URL('/dashboard/money', req.url)
   url.searchParams.set('xero_error', msg)
   return NextResponse.redirect(url)
 }
@@ -55,13 +54,11 @@ export async function GET(req: NextRequest) {
   // Use service role for the upsert so RLS doesn't block writes from this
   // route (the connected_accounts policies are scoped to authenticated, but
   // the cron-run sync also needs read access via service role).
-  const admin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false } },
-  )
+  const admin = createAdminClient()
+  if (!admin) return errorRedirect(req, 'Server is missing SUPABASE_SERVICE_ROLE_KEY.')
 
-  await admin
+  // Checked: a failed save used to redirect to "connected" with nothing stored.
+  const { error: saveError } = await admin
     .from('connected_accounts')
     .upsert(
       {
@@ -77,8 +74,9 @@ export async function GET(req: NextRequest) {
       },
       { onConflict: 'platform,account_id' },
     )
+  if (saveError) return errorRedirect(req, `Could not save the Xero connection: ${saveError.message}`)
 
-  const res = NextResponse.redirect(new URL('/dashboard/finance?xero=connected', req.url))
+  const res = NextResponse.redirect(new URL('/dashboard/money?xero=connected', req.url))
   res.cookies.delete('xero_oauth_state')
   return res
 }

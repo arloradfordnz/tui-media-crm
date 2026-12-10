@@ -21,10 +21,9 @@ import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 import { nzDay, addDays } from '@/lib/format'
 
-// Shared tool definitions + executor for every AI surface (dashboard chat,
-// SMS assistant). One tool set, one set of side effects — a job marked
-// "delivered" from a text message must behave identically to marking it
-// delivered from the dashboard.
+// Tool definitions + executor for the Tui assistant (app/api/ai/chat). Every
+// side effect goes through here, so a job Tui marks "delivered" behaves
+// exactly like one marked delivered from the dashboard.
 
 // Every *_id lookup below takes whatever string the model passes as a real
 // database id — and a model that hasn't actually looked the record up yet
@@ -73,11 +72,6 @@ function proposalForContract(p: ProposalRow) {
     cover_note: (p.cover_note ?? '').slice(0, 800),
   }
 }
-
-// Tools that only make sense on a surface that can render them. ask_arlo pops
-// up tap-to-answer options in the dashboard chat; Telegram has no popup, so
-// the Telegram brain is not offered it (lib/assistant-agent.ts).
-export const DASHBOARD_ONLY_TOOLS = new Set(['ask_arlo'])
 
 // Tool names that mutate state — used by callers to decide whether to
 // invalidate a cached view (dashboard router.refresh()) after the turn.
@@ -244,7 +238,7 @@ export const CRM_READ_TABLES = [
   'social_links', 'email_templates', 'job_templates', 'template_tasks', 'template_deliverables',
   'files', 'delivery_files', 'activities', 'notifications', 'client_emails', 'email_logs',
   'sms_messages', 'ai_memories', 'assistant_flags', 'business_health_reports',
-  'leads', 'social_posts',
+  'social_posts',
 ]
 // Jobs, events and proposals are left to their own tools, which keep the
 // iCloud calendar, the client portal and the send/accept flow in step. Client
@@ -1393,7 +1387,11 @@ export async function executeTool(
     // ── Clients ─────────────────────────────
     case 'search_clients': {
       let query = supabase.from('clients').select('id, name, email, phone, location, status, pipeline_stage, tags, notes')
-      const search = input.query as string | undefined
+      // The term goes inside a PostgREST filter string, where a comma or a
+      // bracket would start a new condition, so those are stripped and the
+      // LIKE wildcards escaped. The model writes this term, and the model
+      // reads inbound email, so it is treated as untrusted.
+      const search = String(input.query ?? '').replace(/[,()]/g, ' ').replace(/[\\%_]/g, (c) => '\\' + c).trim()
       if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%`)
       const { data, error } = await query.order('name').limit(50)
       if (error) return JSON.stringify({ error: error.message })
@@ -1480,10 +1478,6 @@ export async function executeTool(
       const { data, error } = await supabase.from('clients').update(updates).eq('id', input.client_id as string).select('id, name').single()
       if (error) return JSON.stringify({ error: dbErrorMessage(error) })
       return JSON.stringify({ success: true, client: data })
-    }
-
-    case 'delete_client': {
-      return JSON.stringify({ error: 'Client deletion is not allowed via AI. Please delete clients manually from their profile page.' })
     }
 
     // ── Jobs ────────────────────────────────
@@ -1577,9 +1571,8 @@ export async function executeTool(
           job_id: job.id,
           client_id: input.client_id as string,
         }),
-        // Same mirror the dashboard uses. A shoot Tui books over Telegram has
-        // to land on the calendar too, or the two surfaces disagree about the
-        // one date that cannot move.
+        // Same mirror the dashboard uses. A shoot Tui books has to land on the
+        // calendar too, or the two disagree about the one date that cannot move.
         syncShootEvent(supabase, job.id),
       ])
 
@@ -1594,8 +1587,13 @@ export async function executeTool(
       if (input.quote_value !== undefined) updates.quote_value = input.quote_value != null ? Number(input.quote_value) : null
       if (input.notes !== undefined) updates.notes = input.notes || null
       if (input.status !== undefined) updates.status = input.status
-      // Revenue is bucketed by delivered_at — stamp it on the delivery transition.
-      if (input.status === 'delivered') updates.delivered_at = new Date().toISOString()
+      // Revenue is bucketed by delivered_at, so stamp it on the transition
+      // only. Editing an already-delivered job with status 'delivered' in the
+      // call used to move its revenue into the current month.
+      if (input.status === 'delivered') {
+        const { data: current } = await supabase.from('jobs').select('status').eq('id', input.job_id as string).maybeSingle()
+        if (current && current.status !== 'delivered') updates.delivered_at = new Date().toISOString()
+      }
 
       const { data, error } = await supabase.from('jobs').update(updates).eq('id', input.job_id as string).select('id, name').single()
       if (error) return JSON.stringify({ error: dbErrorMessage(error) })
@@ -1617,12 +1615,17 @@ export async function executeTool(
       const { data: job } = await supabase.from('jobs').select('client_id, name, status').eq('id', input.job_id as string).single()
       if (!job) return JSON.stringify({ error: 'Job not found' })
 
-      await supabase.from('jobs').update({
+      // Checked: a status the database refuses used to come back as success,
+      // and Tui told Arlo the job had moved when it had not.
+      const { error: statusError } = await supabase.from('jobs').update({
         status: input.status as string,
         ...(input.status === 'delivered' && job.status !== 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
       }).eq('id', input.job_id as string)
-      await supabase.from('activities').insert({ action: 'status_changed', details: `Status changed to ${input.status}`, job_id: input.job_id as string, client_id: job.client_id })
-      await supabase.from('notifications').insert({ title: 'Job Status Updated', message: `"${job.name}" is now ${input.status}`, type: 'status_change', job_id: input.job_id as string, client_id: job.client_id })
+      if (statusError) return JSON.stringify({ error: dbErrorMessage(statusError) })
+      await Promise.all([
+        supabase.from('activities').insert({ action: 'status_changed', details: `Status changed to ${input.status}`, job_id: input.job_id as string, client_id: job.client_id }),
+        supabase.from('notifications').insert({ title: 'Job Status Updated', message: `"${job.name}" is now ${input.status}`, type: 'status_change', job_id: input.job_id as string, client_id: job.client_id }),
+      ])
 
       return JSON.stringify({ success: true })
     }
@@ -2160,8 +2163,8 @@ export async function executeTool(
 
     case 'ask_arlo': {
       // Rendered as a popup by the dashboard chat, which intercepts this call
-      // before it gets here. Reaching the executor means a surface without
-      // popups (Telegram), where the tool is not offered in the first place.
+      // before it gets here, so reaching the executor means something went
+      // around the chat route.
       return JSON.stringify({ error: 'Questions with options only work in the dashboard chat. Ask in plain text instead.' })
     }
 
@@ -2321,13 +2324,16 @@ export async function executeTool(
         supabase.from('jobs').select('*', { count: 'exact', head: true }).not('status', 'in', '("delivered","archived")'),
         supabase.from('jobs').select('*', { count: 'exact', head: true }).eq('status', 'review'),
         supabase.from('clients').select('*', { count: 'exact', head: true }).in('pipeline_stage', ['enquiry', 'discovery']),
-        supabase.from('jobs').select('status, quote_value, created_at'),
+        supabase.from('jobs').select('status, quote_value, created_at, delivered_at').eq('status', 'delivered'),
         supabase.from('events').select('title, event_type, date, start_time').gte('date', nzDay(now)).order('date').limit(5),
         supabase.from('clients').select('*', { count: 'exact', head: true }),
       ])
 
+      // Bucketed by when the job was delivered, as everywhere else. This used
+      // created_at, so a job booked last month and delivered this month did not
+      // count, and the figure Tui quoted disagreed with the dashboard's.
       const revenueThisMonth = (allJobs ?? [])
-        .filter((j: { status: string; created_at: string }) => j.status === 'delivered' && j.created_at >= startOfMonth)
+        .filter((j: { created_at: string; delivered_at: string | null }) => nzDay(new Date(j.delivered_at ?? j.created_at)) >= startOfMonth)
         .reduce((sum: number, j: { quote_value: number | null }) => sum + (j.quote_value || 0), 0)
 
       return JSON.stringify({
@@ -2343,7 +2349,7 @@ export async function executeTool(
     // ── Xero ────────────────────────────────
     case 'list_xero_contacts': {
       const contacts = await fetchXeroContacts((input.search as string) || undefined)
-      if (contacts === null) return JSON.stringify({ error: 'Xero is not connected. Ask the user to connect it from the Finance page.' })
+      if (contacts === null) return JSON.stringify({ error: 'Xero is not connected. Ask the user to connect it from the Money page.' })
       return JSON.stringify({ contacts: contacts.slice(0, 20).map((c) => ({ id: c.ContactID, name: c.Name, email: c.EmailAddress })) })
     }
 
@@ -2463,6 +2469,7 @@ export async function executeTool(
 
     case 'list_xero_invoices': {
       const invoices = await fetchOutstandingInvoices()
+      if (invoices === null) return JSON.stringify({ error: 'Could not read Xero. It may need reconnecting from Settings.' })
       return JSON.stringify({ invoices: invoices.map((inv) => ({ id: inv.InvoiceID, number: inv.InvoiceNumber, status: inv.Status, total: inv.Total, amountDue: inv.AmountDue })) })
     }
 

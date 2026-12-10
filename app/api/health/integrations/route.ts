@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 import { getValidXeroAccount } from '@/lib/xero'
 import { checkMailConnection } from '@/lib/mail'
 import { hasCronBearer } from '@/lib/secure-compare'
@@ -21,7 +21,7 @@ import { hasCronBearer } from '@/lib/secure-compare'
 // of silence.
 //
 // This is the only place those two checks should run on a schedule. The
-// assistant reads the resulting row (lib/tui/context.ts) and also sees
+// dashboard reads the resulting row and also sees
 // checked_at, so if this cron stops the staleness is visible rather than the
 // status silently freezing at "connected".
 export const maxDuration = 60
@@ -33,10 +33,9 @@ const LABELS: Record<string, string> = {
 }
 
 function getServiceClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) throw new Error('Supabase service role credentials missing')
-  return createClient(url, key)
+  const client = createAdminClient()
+  if (!client) throw new Error('Supabase service role credentials missing')
+  return client
 }
 
 function isAuthorised(req: NextRequest) {
@@ -71,7 +70,7 @@ export async function GET(req: NextRequest) {
       checked_at: checkedAt,
       // Deliberately no token, tenant id or account detail — this row is read
       // straight into a model prompt.
-      detail: xeroAccount ? null : 'No valid Xero account — needs reconnecting at /dashboard/finance.',
+      detail: xeroAccount ? null : 'No valid Xero account — needs reconnecting at /dashboard/money.',
     },
     {
       integration: 'email',

@@ -14,7 +14,7 @@ export default function RetainerInvoiceSettings({ currentDay }: { currentDay: nu
         <span className="flex items-center gap-2"><CalendarDays className="w-4 h-4" /> Retainer Invoicing</span>
       </h2>
       <p className="text-xs mb-4" style={{ color: 'var(--text-tertiary)' }}>
-        Set the day of the month when retainer invoices should be created. You&apos;ll see a reminder on the Finance page when that day arrives.
+        Set the day of the month when retainer invoices should be created. You&apos;ll see a reminder on the Money page when that day arrives.
       </p>
       <form action={action} className="flex items-end gap-3">
         <Field

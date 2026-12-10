@@ -60,10 +60,10 @@ export default async function RetainersPage() {
           <table className="w-full record-table">
             <thead>
               <tr>
-                <th className="table-header text-left">Client</th>
-                <th className="table-header text-left">Recent months</th>
-                <th className="table-header text-right">Shoots this month</th>
-                <th className="table-header text-right">Action</th>
+                <th className="table-header text-left" style={{ width: '30%' }}>Client</th>
+                <th className="table-header text-left" style={{ width: '34%' }}>Recent months</th>
+                <th className="table-header text-right" style={{ width: '20%' }}>Shoots this month</th>
+                <th className="table-header text-right" style={{ width: '16%' }}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -73,7 +73,7 @@ export default async function RetainersPage() {
                 return (
                   <tr key={c.clientId} className="table-row">
                     <td className="px-4 py-4" data-role="primary">
-                      <Link href={`/dashboard/clients/${c.clientId}`} className="flex items-center gap-3">
+                      <Link href={`/dashboard/clients/${c.clientId}`} className="flex items-center gap-3 row-link">
                         <div className="avatar avatar-md">{getInitials(c.clientName)}</div>
                         <div>
                           {/* The owed count sits on line one, beside the name.
@@ -139,9 +139,12 @@ export default async function RetainersPage() {
                       >
                         {c.shootsThisMonth}
                         {c.shootsPerMonth ? ` / ${c.shootsPerMonth}` : ''}
+                        {/* The column header names the number on a wide
+                            screen; reflowed into a row there is no header. */}
+                        <span className="retainer-shoots-unit"> shoots</span>
                       </span>
                       {c.videosOwed === 0 && (
-                        <span className="block text-xs" style={{ color: 'var(--text-tertiary)' }}>up to date</span>
+                        <span className="block text-xs retainer-uptodate" style={{ color: 'var(--text-tertiary)' }}>up to date</span>
                       )}
                     </td>
 

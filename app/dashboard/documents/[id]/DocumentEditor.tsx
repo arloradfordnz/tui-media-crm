@@ -12,6 +12,7 @@ import DatePicker from '@/components/DatePicker'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import DocumentSheet from '@/components/DocumentSheet'
 import ReviseTextarea from '@/components/ReviseTextarea'
+import { APP_URL } from '@/lib/app-config'
 
 // One page for reading, tweaking and sending a saved document, laid out like
 // the proposal editor (jobs/[id]/proposal/[proposalId]/ProposalEditor.tsx):
@@ -162,8 +163,7 @@ export default function DocumentEditor({ doc, clients }: { doc: DocData; clients
   const locked = isContract && isSigned
 
   const client = clients.find((c) => c.id === selectedClientId) ?? null
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
-  const portalUrl = client?.portalToken ? `${baseUrl}/portal/client/${client.portalToken}` : null
+  const portalUrl = client?.portalToken ? `${APP_URL}/portal/client/${client.portalToken}` : null
   const title = form.jobDescription || docName || template
   const inferredName = `${template} - ${form.clientName || 'Untitled'}`
 

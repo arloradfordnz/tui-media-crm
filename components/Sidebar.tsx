@@ -8,31 +8,24 @@ import {
   Users,
   Briefcase,
   Calendar,
-  BarChart3,
   FileText,
   Settings,
   LogOut,
   CircleDollarSign,
   Repeat,
   Bot,
-  Inbox,
   X,
 } from 'lucide-react'
 
 const mainNav = [
   { href: '/dashboard', label: 'Dashboard', icon: Home },
   { href: '/dashboard/clients', label: 'Clients', icon: Users },
-  { href: '/dashboard/leads', label: 'Leads', icon: Inbox },
   { href: '/dashboard/jobs', label: 'Jobs', icon: Briefcase },
   { href: '/dashboard/calendar', label: 'Calendar', icon: Calendar },
 ]
 
-// Money is the operational half (who owes what, how late), Finance the
-// analytical half (revenue over time, averages). Same split as Today and
-// trends. Money comes first because it is the one you act on.
 const businessNav = [
   { href: '/dashboard/money', label: 'Money', icon: CircleDollarSign },
-  { href: '/dashboard/finance', label: 'Finance', icon: BarChart3 },
   { href: '/dashboard/documents', label: 'Documents', icon: FileText },
 ]
 

@@ -16,8 +16,8 @@
 // treats a failure here as non-fatal and the visitor never sees it.
 
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-import { timingSafeEqual } from 'node:crypto'
+import { createAdminClient } from '@/lib/supabase-admin'
+import { secretMatches } from '@/lib/secure-compare'
 import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor } from '@/lib/application-fields'
 import { parseEnquiryDate, checkDate, draftWeddingReply, longDate } from '@/lib/wedding-enquiry'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -64,14 +64,75 @@ function parseMoney(raw: string | undefined): number | null {
   return n
 }
 
-// Constant-time, and length-safe: timingSafeEqual throws on a length mismatch
-// rather than returning false, which would turn a wrong-length secret into a
-// 500 and a confusing debugging session.
-function secretMatches(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided)
-  const b = Buffer.from(expected)
-  if (a.length !== b.length) return false
-  return timingSafeEqual(a, b)
+/** The payload as strings. It comes from a public form, so a field can arrive
+ *  as a number, an array or an object, and `.trim()` on any of those threw a
+ *  500 instead of filing the lead. Anything that is not text is dropped. */
+function cleanPayload(raw: unknown): Payload {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = String(v)
+  }
+  return out as Payload
+}
+
+type ExistingClient = {
+  id: string
+  notes: string | null
+  status: string | null
+  pipeline_stage: string | null
+  name: string | null
+  contact_person: string | null
+  first_contact: string | null
+  lead_source: string | null
+  brand: string | null
+  client_category: string | null
+}
+
+/**
+ * The client this email already belongs to, if any.
+ *
+ * Matched without regard to case: emails Arlo typed in by hand keep their
+ * capitals, and an exact match missed them and made a duplicate client.
+ * limit(1), not maybeSingle(), which errors (and so also made a duplicate)
+ * when two rows already share the address.
+ */
+async function findClientByEmail(supabase: SupabaseClient, email: string): Promise<ExistingClient | null> {
+  const { data } = await supabase
+    .from('clients')
+    .select('id, notes, status, pipeline_stage, name, contact_person, first_contact, lead_source, brand, client_category')
+    .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c))
+    .order('created_at', { ascending: true })
+    .limit(1)
+  return (data?.[0] as ExistingClient | undefined) ?? null
+}
+
+/**
+ * What a repeat enquiry may change on an existing client.
+ *
+ * Only what this enquiry actually answered: writing its nulls over an earlier
+ * enquiry would erase answers the client gave the first time. And who they are
+ * is Arlo's record, not the form's: the name he tidied, the brand and kind of
+ * work he set, and above all when they FIRST got in touch, which a repeat
+ * enquiry used to reset to today. Those only fill a gap.
+ */
+const KEEP_IF_SET = ['name', 'contact_person', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
+
+function repeatEnquiryPatch(fields: Record<string, unknown>, existing: ExistingClient, note: string) {
+  const keep = KEEP_IF_SET as readonly string[]
+  const answered = Object.fromEntries(
+    Object.entries(fields).filter(([k, v]) =>
+      keep.includes(k) ? v !== null && !existing[k as (typeof KEEP_IF_SET)[number]] : v !== null),
+  )
+  return {
+    ...answered,
+    // Never demote a client who is already won or active back to a lead just
+    // because they got in touch again about a second project.
+    status: existing.status === 'lead' ? 'lead' : existing.status,
+    pipeline_stage: existing.pipeline_stage === 'won' ? 'won' : 'enquiry',
+    notes: [existing.notes, note].filter(Boolean).join('\n\n'),
+  }
 }
 
 export async function POST(req: Request) {
@@ -92,17 +153,20 @@ export async function POST(req: Request) {
 
   let body: Payload
   try {
-    body = await req.json()
+    body = cleanPayload(await req.json())
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 })
   }
 
+  const supabase = createAdminClient()
+  if (!supabase) {
+    console.error('Supabase service credentials missing')
+    return NextResponse.json({ ok: false, error: 'Not configured' }, { status: 500 })
+  }
+
   // arloradford.nz sends its own two forms here, told apart by `kind`.
   if (body.kind === 'wedding' || body.kind === 'commercial') {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-    if (!url || !key) return NextResponse.json({ ok: false, error: 'Not configured' }, { status: 500 })
-    return fileArloRadfordEnquiry(createClient(url, key), body)
+    return fileArloRadfordEnquiry(supabase, body)
   }
 
   const business = String(body.business || '').trim()
@@ -110,14 +174,6 @@ export async function POST(req: Request) {
   if (!business || !email) {
     return NextResponse.json({ ok: false, error: 'business and email are required' }, { status: 400 })
   }
-
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) {
-    console.error('Supabase service credentials missing')
-    return NextResponse.json({ ok: false, error: 'Not configured' }, { status: 500 })
-  }
-  const supabase = createClient(url, key)
 
   // The free-text answers are kept verbatim as well as parsed. parseMoney turns
   // "about 1.5k" into 1500 for sorting and filtering, but "about" is the part
@@ -164,47 +220,16 @@ export async function POST(req: Request) {
   // project, must not become a second row — the pipeline would then show two of
   // them and the history would be split across both. Update the existing record
   // instead, and append rather than overwrite the notes so the first
-  // application's answers survive the second one.
-  //
-  // Matched without regard to case: emails Arlo typed in by hand keep their
-  // capitals, and an exact match missed them and made a duplicate client.
-  // limit(1), not maybeSingle(), which errors (and so also made a duplicate)
-  // when two rows already share the address.
-  const { data: matches } = await supabase
-    .from('clients')
-    .select('id, notes, status, pipeline_stage, name, contact_person, first_contact, lead_source, brand, client_category')
-    .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c))
-    .order('created_at', { ascending: true })
-    .limit(1)
-  const existing = matches?.[0] ?? null
+  // application's answers survive the second one. (A monthly-content
+  // application has no customer value or ad spend, so those stay as they were.)
+  const existing = await findClientByEmail(supabase, email)
 
   let clientId: string | null = null
 
   if (existing) {
-    // Only what this application actually answered. A monthly-content
-    // application has no customer value or ad spend (the site only asks those
-    // about ad projects), and writing its nulls over a past ad application
-    // would erase answers the client gave the first time.
-    //
-    // Who they are is Arlo's record, not the form's: the name he tidied, the
-    // brand and kind of work he set, and above all when they FIRST got in
-    // touch, which a repeat enquiry used to reset to today. Those only fill a
-    // gap. The application answers themselves are updated.
-    const KEEP_IF_SET = ['name', 'contact_person', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
-    const answered = Object.fromEntries(
-      Object.entries(fields).filter(([k, v]) =>
-        v !== null && !(KEEP_IF_SET as readonly string[]).includes(k) || (KEEP_IF_SET as readonly string[]).includes(k) && !existing[k as (typeof KEEP_IF_SET)[number]]),
-    )
     const { error } = await supabase
       .from('clients')
-      .update({
-        ...answered,
-        // Never demote a client who is already won or active back to a lead
-        // just because they applied again for a second project.
-        status: existing.status === 'lead' ? 'lead' : existing.status,
-        pipeline_stage: existing.pipeline_stage === 'won' ? 'won' : 'enquiry',
-        notes: [existing.notes, applicationNote].filter(Boolean).join('\n\n'),
-      })
+      .update(repeatEnquiryPatch(fields, existing, applicationNote))
       .eq('id', existing.id)
     if (error) {
       console.error('Enquiry update failed', error)
@@ -304,18 +329,15 @@ async function fileArloRadfordEnquiry(supabase: SupabaseClient, body: Payload) {
     enquiry_reply: reply,
   }
 
-  const { data: existing } = await supabase
-    .from('clients').select('id, notes, status, pipeline_stage').eq('email', email).maybeSingle()
+  // Same matching and the same keep-what-Arlo-set rules as the tuimedia.nz
+  // form above. This branch used an exact, case-sensitive match, so a repeat
+  // enquiry made a second client, and it overwrote the name, brand and first
+  // contact date on the one it did find.
+  const existing = await findClientByEmail(supabase, email)
 
   let clientId: string
   if (existing) {
-    const answered = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null))
-    const { error } = await supabase.from('clients').update({
-      ...answered,
-      status: existing.status === 'lead' ? 'lead' : existing.status,
-      pipeline_stage: existing.pipeline_stage === 'won' ? 'won' : 'enquiry',
-      notes: [existing.notes, note].filter(Boolean).join('\n\n'),
-    }).eq('id', existing.id)
+    const { error } = await supabase.from('clients').update(repeatEnquiryPatch(fields, existing, note)).eq('id', existing.id)
     if (error) {
       console.error('arloradford enquiry update failed', error)
       return NextResponse.json({ ok: false, error: 'Write failed' }, { status: 500 })

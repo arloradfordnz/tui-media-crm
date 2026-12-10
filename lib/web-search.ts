@@ -21,14 +21,6 @@ const USER_LOCATION = {
 // A cap per request, so one vague question can't run up a pile of searches.
 const MAX_USES = 5
 
-/** For Sonnet 5 and newer (the Telegram agent): the dynamic-filtering variant. */
-export const WEB_SEARCH_TOOL: Anthropic.WebSearchTool20260209 = {
-  type: 'web_search_20260209',
-  name: 'web_search',
-  max_uses: MAX_USES,
-  user_location: USER_LOCATION,
-}
-
 /** For Haiku 4.5 (the dashboard panel), which only takes the basic variant. */
 export const WEB_SEARCH_TOOL_BASIC: Anthropic.WebSearchTool20250305 = {
   type: 'web_search_20250305',

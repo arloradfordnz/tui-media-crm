@@ -37,7 +37,7 @@ export default async function ShootPackPage({ params }: { params: Promise<{ id: 
 
   return (
     <div className="space-y-6">
-      <Link href="/dashboard/calendar" className="inline-flex items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+      <Link href="/dashboard/calendar" className="inline-flex items-center gap-2 text-sm hit-pad" style={{ color: 'var(--text-secondary)' }}>
         <ArrowLeft className="w-4 h-4" /> Back to Calendar
       </Link>
 

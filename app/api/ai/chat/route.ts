@@ -12,18 +12,18 @@ import { recordPendingAction } from '@/lib/assistant-approvals'
 import { tidyPunctuation } from '@/lib/tui/text'
 import { listMemories, formatMemories } from '@/lib/ai-memory'
 import { noteForTool, joinTurnNotes } from '@/lib/tui/tool-notes'
+import { MODEL_FAST } from '@/lib/ai-models'
 
-// Dashboard surface of the Tui assistant. Same persona and same tool set as
-// the Telegram brain (lib/assistant-agent.ts) — this route just swaps the
-// delivery: streamed text into the chat panel instead of send_message.
+// The Tui assistant. Streams its reply, and runs tools (lib/ai-tools.ts) as it
+// goes.
 //
-// By default both sides of an exchange are logged into sms_messages, the same
-// table the Telegram loop reads and writes, so the Tui AI page, the ⌘K
-// overlay and Telegram are one continuous conversation.
+// By default both sides of an exchange are logged into sms_messages (the table
+// name predates the dashboard; it is just "the thread"), so the Tui page and
+// the ⌘K overlay are one continuous conversation.
 //
 // `persist: false` opts out of that, and the Today panel sends it. A question
 // asked in passing while looking at the dashboard should not land in the
-// middle of a Telegram thread, and should not be there waiting the next time
+// middle of the main thread, and should not be there waiting the next time
 // the dashboard is opened. Nothing else changes: the same tools run, and the
 // same reads happen. It is only the logging that is skipped.
 
@@ -232,7 +232,7 @@ export async function POST(request: NextRequest) {
     content: m.content,
   }))
 
-  // Log the inbound message into the shared Telegram thread, in parallel with
+  // Log the inbound message into the shared thread, in parallel with
   // building context so it costs no extra latency.
   const lastUser = [...apiMessages].reverse().find((m) => m.role === 'user')
   const inboundBody = typeof lastUser?.content === 'string' ? lastUser.content : null
@@ -312,7 +312,7 @@ export async function POST(request: NextRequest) {
             // keeps a routine reply as quick as 4.5's was. Thinking blocks
             // ride along in finalMessage.content and are echoed back
             // unchanged with the tool results below, as the API requires.
-            model: 'claude-haiku-5-5',
+            model: MODEL_FAST,
             output_config: { effort: 'low' },
             // Thinking draws from the same budget as the reply, so the old
             // 1024 ceiling could cut an answer off after a long think.
@@ -408,14 +408,13 @@ export async function POST(request: NextRequest) {
               continue
             }
 
-            // Log the reply into the shared thread so the Telegram brain knows
-            // what was already discussed here and doesn't re-flag it.
+            // Log the reply into the shared thread so the next turn knows what
+            // was already discussed and doesn't repeat it.
             //
             // after(), not await: this insert is a full Supabase round trip
             // (~130ms) that used to sit between the last word of the reply and
-            // the 'done' event, with the composer disabled for all of it. The
-            // Telegram brain does not need the row before Arlo can type his
-            // next message, so it goes out after the response flushes. A bare
+            // the 'done' event, with the composer disabled for all of it.
+            // Nothing needs the row before Arlo can type his next message, so it goes out after the response flushes. A bare
             // floating promise would be frozen at flush on Vercel (see
             // AGENTS.md on the Xero cache) — after() is the one that survives.
             if (persist && finalText.trim()) {
@@ -539,8 +538,8 @@ export async function POST(request: NextRequest) {
             const questions = block.type === 'tool_use' ? sanitiseAsk(block.input) : []
             if (questions.length > 0 && block.type === 'tool_use') {
               send({ t: 'ask', id: block.id, questions })
-              // The shared thread gets a plain-text version, so the Telegram
-              // brain knows what was asked if the answer comes in there.
+              // The shared thread gets a plain-text version, so the next turn
+              // knows what was asked.
               if (persist) {
                 const asked = tidyPunctuation(`${finalText.trim() ? finalText.trim() + ' ' : ''}${questions.map((q) => (q.options.length ? `${q.question} (${q.options.map((o) => o.label).join(' / ')})` : q.question)).join(' ')}`)
                 after(() => saveOutbound(asked))

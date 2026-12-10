@@ -1,14 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { emailPortalPasswordLink } from '@/lib/portal-setup-link'
 import { sendProposalEmail, sendDocumentToClientEmail } from '@/lib/email'
+import { APP_URL } from '@/lib/app-config'
 
 // The three ways Tui Media reaches a client by email from inside the CRM:
 // their portal login, a proposal, and a document to read or sign. Each lives
 // here, taking a service-role client, so the dashboard buttons (which check
-// Arlo's session first) and the Tui assistant (Telegram has no session at all)
-// run the same code and cannot drift apart.
+// Arlo's session first) and the Tui assistant run the same code and cannot
+// drift apart.
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
 
 export type SendResult = { ok: true; email: string; note?: string } | { ok: false; error: string }
 
@@ -39,11 +39,13 @@ export async function sendPortalLogin(
   if (!email) return { ok: false, error: `${client.name} has no email address on file.` }
 
   // Existing row means we are re-sending, not creating a second account.
+  // Only the main contact's login: other portal people are separate rows
+  // (app/actions/portal-people.ts).
   const { data: existing } = await admin
     .from('client_users')
     .select('user_id')
     .eq('client_id', clientId)
-    .limit(1)
+    .eq('is_primary', true)
     .maybeSingle()
 
   let userId = existing?.user_id as string | undefined
@@ -80,7 +82,7 @@ export async function sendPortalLogin(
 
     const { error: linkError } = await admin
       .from('client_users')
-      .insert({ user_id: userId, client_id: clientId })
+      .insert({ user_id: userId, client_id: clientId, is_primary: true })
 
     if (linkError) {
       // Without the link row the account can authenticate but resolves to no
@@ -127,13 +129,23 @@ export async function sendProposalToClient(
   if (!proposal) return { error: 'Proposal not found.' }
   if (proposal.status !== 'draft') return { error: 'This proposal has already been sent.' }
 
-  const { error: sendError } = await supabase.from('proposals').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', proposalId)
+  // Conditional on still being a draft, so two sends at once (a double click,
+  // or the dashboard and Tui together) email the client once, not twice.
+  const { data: flipped, error: sendError } = await supabase
+    .from('proposals')
+    .update({ status: 'sent', sent_at: new Date().toISOString() })
+    .eq('id', proposalId)
+    .eq('status', 'draft')
+    .select('id')
   if (sendError) return { error: `Couldn't send: ${sendError.message}` }
+  if (!flipped?.length) return { error: 'This proposal has already been sent.' }
 
   const job = proposal.jobs as unknown as { id: string; name: string; client_id: string; clients: { name: string; email: string | null } }
 
-  await supabase.from('activities').insert({ action: 'proposal_sent', details: `Proposal sent for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id })
-  await supabase.from('notifications').insert({ title: 'Proposal Sent', message: `Proposal for "${job.name}" has been sent`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id })
+  await Promise.all([
+    supabase.from('activities').insert({ action: 'proposal_sent', details: `Proposal sent for "${job.name}"`, job_id: proposal.job_id, client_id: job.client_id }),
+    supabase.from('notifications').insert({ title: 'Proposal Sent', message: `Proposal for "${job.name}" has been sent`, type: 'status_change', job_id: proposal.job_id, client_id: job.client_id }),
+  ])
 
   let emailed = false
   let emailError: string | undefined

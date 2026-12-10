@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
 import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor } from '@/lib/application-fields'
@@ -12,12 +11,7 @@ import { deleteClientAndLeftovers } from '@/lib/client-delete'
 
 // Service-role client that bypasses RLS. Used for cleanup on tables where the
 // user's auth session doesn't have UPDATE/DELETE policies (e.g. email_logs).
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return null
-  return createServiceClient(url, key)
-}
+const getAdminClient = createAdminClient
 
 export async function createClient(prevState: { error?: string } | undefined, formData: FormData) {
   const name = formData.get('name') as string
@@ -195,6 +189,18 @@ export async function updateClientCategory(clientId: string, category: string | 
   const { error } = await supabase.from('clients').update({ client_category: category }).eq('id', clientId)
   if (error) return { error: error.message }
   revalidatePath('/dashboard/clients')
+  revalidatePath('/dashboard/jobs')
+  revalidatePath(`/dashboard/clients/${clientId}`)
+  return { ok: true }
+}
+
+/** Volunteer (unpaid) or paid, from the Type menu on the Clients list. */
+export async function updateClientVolunteer(clientId: string, volunteer: boolean) {
+  const supabase = await createServerSupabaseClient()
+  const { error } = await supabase.from('clients').update({ is_volunteer: volunteer }).eq('id', clientId)
+  if (error) return { error: error.message }
+  revalidatePath('/dashboard/clients')
+  revalidatePath('/dashboard/jobs')
   revalidatePath(`/dashboard/clients/${clientId}`)
   return { ok: true }
 }
@@ -219,19 +225,6 @@ export async function deleteClient(clientId: string): Promise<{ error?: string }
 
   revalidatePath('/dashboard/clients')
   redirect('/dashboard/clients')
-}
-
-export async function deleteAllDocuments(): Promise<{ ok: true; count: number } | { error: string }> {
-  const supabase = await createServerSupabaseClient()
-  const { data: existing } = await supabase.from('documents').select('id')
-  const count = existing?.length ?? 0
-  const { error } = await supabase.from('documents').delete().not('id', 'is', null)
-  if (error) {
-    console.error('[deleteAllDocuments] failed:', error)
-    return { error: error.message }
-  }
-  revalidatePath('/dashboard/documents')
-  return { ok: true, count }
 }
 
 // Pull paid-invoice totals from Xero and write them onto each matched

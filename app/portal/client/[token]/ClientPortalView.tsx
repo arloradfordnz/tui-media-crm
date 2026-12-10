@@ -8,8 +8,9 @@ import { signDocumentByClient, submitDocumentFeedback } from '@/app/actions/docu
 import DocumentSheet, { longDate } from '@/components/DocumentSheet'
 import { statusLabel, statusBadgeClass, formatDate, formatNZD, firstName } from '@/lib/format'
 import Image from 'next/image'
-import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, ChevronLeft, X, Check, MessageSquare, PenLine, Archive, Plus } from 'lucide-react'
+import { Briefcase, FileText, ScrollText, ArrowUpRight, Film, Image as ImageIcon, File, Music, Download, ChevronDown, ChevronRight, ChevronLeft, X, Check, MessageSquare, PenLine, Archive, Plus, FileVideo } from 'lucide-react'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
+import CustomSelect from '@/components/CustomSelect'
 import ContentProgress, { ArNextShoot, type PortalProgress } from './ContentProgress'
 import { brandIdentity, type BrandIdentity } from '@/lib/brand'
 import { ArCopyright, ArHeader } from '../../ArloRadfordChrome'
@@ -41,6 +42,10 @@ type Revision = {
   status: string
   reply: string | null
   createdAt: string
+  /** The video or photo the request is about. Null on older requests. */
+  fileId: string | null
+  fileName: string | null
+  requestedBy: string | null
 }
 
 type Deliverable = {
@@ -896,6 +901,12 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
   const limit = deliverable.revisionLimit
   const remaining = Math.max(limit - used, 0)
   const allApproved = deliverable.deliveryFiles.length > 0 && deliverable.deliveryFiles.every((f) => f.deliveryStatus === 'approved')
+  // Newest first, and not files already approved: feedback on an approved cut
+  // is a new job, not a revision. Falls back to every file if all are.
+  const live = deliverable.deliveryFiles.filter((f) => !f.archivedAt)
+  const unapproved = live.filter((f) => f.deliveryStatus !== 'approved')
+  const reviewable = [...(unapproved.length ? unapproved : live)].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const [fileId, setFileId] = useState(reviewable[0]?.id ?? '')
 
   // Collapse the form once the action succeeds. Compared against the previous
   // result during render rather than in an effect, which painted the still-open
@@ -918,6 +929,12 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
                 <span className={`badge ${statusBadgeClass(r.status)}`}>{statusLabel(r.status)}</span>
                 <span className="text-xs ml-auto" style={{ color: 'var(--text-tertiary)' }}>{formatDate(r.createdAt)}</span>
               </div>
+              {(r.fileName || r.requestedBy) && (
+                <p className="revision-about">
+                  {r.fileName && <><FileVideo className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{r.fileName}</span></>}
+                  {r.requestedBy && <span className="revision-by">{r.fileName ? '· ' : ''}from {r.requestedBy}</span>}
+                </p>
+              )}
               <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--text-primary)' }}>{r.request}</p>
               {r.reply && (
                 <div className="mt-2 p-2.5 rounded-md" style={{ background: 'var(--bg-elevated)' }}>
@@ -942,6 +959,23 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
         <form action={action} className="space-y-3">
           <input type="hidden" name="deliverableId" value={deliverable.id} />
           <input type="hidden" name="portalToken" value={portalToken} />
+          <input type="hidden" name="fileId" value={fileId} />
+          {/* Which file the feedback is about. With one file there is
+              nothing to choose; with a first cut and a revised cut both up,
+              "lower the music" means nothing until it says which. */}
+          {reviewable.length === 1 && (
+            <p className="revision-about"><FileVideo className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{reviewable[0].originalName}</span></p>
+          )}
+          {reviewable.length > 1 && (
+            <div>
+              <label className="label mb-2 block">Which one is this about?</label>
+              <CustomSelect
+                value={fileId}
+                onChange={setFileId}
+                options={reviewable.map((f) => ({ value: f.id, label: `${f.originalName}${f.versionLabel ? ` (${statusLabel(f.versionLabel)})` : ''}` }))}
+              />
+            </div>
+          )}
           <div>
             <label className="label mb-2 block">Round {used + 1} feedback</label>
             <textarea

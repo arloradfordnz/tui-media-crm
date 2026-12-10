@@ -19,7 +19,13 @@ import { createAdminClient } from '@/lib/supabase-admin'
  * their way out of the 'client' role and into the dashboard.
  */
 
-export type ClientSession = { userId: string; clientId: string; email: string }
+export type ClientSession = {
+  userId: string
+  clientId: string
+  email: string
+  /** Set for an extra portal person (not the client's main contact). */
+  personName: string | null
+}
 
 /** The signed-in client, or null. Verified against the auth server.
  *
@@ -36,12 +42,17 @@ export const getClientSession = cache(async (): Promise<ClientSession | null> =>
 
   const { data } = await admin
     .from('client_users')
-    .select('client_id')
+    .select('client_id, name, is_primary')
     .eq('user_id', user.id)
     .single()
 
   if (!data) return null
-  return { userId: user.id, clientId: data.client_id as string, email: user.email ?? '' }
+  return {
+    userId: user.id,
+    clientId: data.client_id as string,
+    email: user.email ?? '',
+    personName: !data.is_primary && data.name ? (data.name as string) : null,
+  }
 })
 
 /**

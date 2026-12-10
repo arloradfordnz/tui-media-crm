@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { sendClientAccountSetupEmail, sendClientPasswordResetEmail, sendMarketerAccountSetupEmail } from '@/lib/email'
+import { sendClientAccountSetupEmail, sendClientPasswordResetEmail, sendPortalPersonInviteEmail } from '@/lib/email'
 import { normalizeBrand, portalAuthHref } from '@/lib/brand'
+import { APP_URL } from '@/lib/app-config'
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
 
 /**
  * Email a client a link that lets them choose a password.
@@ -33,13 +33,16 @@ export async function emailPortalPasswordLink(
     clientId,
     kind,
     audience = 'client',
+    clientName,
   }: {
     email: string
     name: string
-    /** Absent for a marketer, who belongs to no client. */
     clientId?: string
     kind: 'setup' | 'reset'
-    audience?: 'client' | 'marketer'
+    /** 'person' is an extra portal person's first invite: it names the client
+     *  whose portal they are joining. Their resets are ordinary client resets. */
+    audience?: 'client' | 'person'
+    clientName?: string
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // A recovery link, not an invite link: invite links are refused for users
@@ -61,8 +64,8 @@ export async function emailPortalPasswordLink(
   const url = `${APP_URL}${portalAuthHref(`/portal/setup?${params}`, brand)}`
 
   try {
-    if (audience === 'marketer') {
-      await sendMarketerAccountSetupEmail({ to: email, name, setupUrl: url, reset: kind === 'reset' })
+    if (audience === 'person' && kind === 'setup') {
+      await sendPortalPersonInviteEmail({ to: email, name, clientName: clientName ?? '', setupUrl: url, clientId, brand })
     } else {
       const send = kind === 'setup' ? sendClientAccountSetupEmail : sendClientPasswordResetEmail
       await send({ to: email, clientName: name, setupUrl: url, clientId, brand })

@@ -49,7 +49,7 @@ export default function IcloudPushSettings({
         <div className="flex items-center gap-3">
           <button type="submit" disabled={pending} className="btn-primary">{pending ? 'Working…' : connected ? 'Save' : 'Connect'}</button>
           {connected && (
-            <button type="submit" name="intent" value="disconnect" disabled={pending} className="btn-ghost">Disconnect</button>
+            <button type="submit" name="intent" value="disconnect" disabled={pending} className="btn-secondary">Disconnect</button>
           )}
         </div>
       </form>

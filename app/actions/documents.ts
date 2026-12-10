@@ -1,91 +1,14 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { redirect } from 'next/navigation'
-import { createClient as createServiceClient } from '@supabase/supabase-js'
-import { createServerSupabaseClient } from '@/lib/supabase'
+import { createAdminClient } from '@/lib/supabase-admin'
 import { sendAdminDocumentSignedEmail } from '@/lib/email'
 import { headers } from 'next/headers'
 
 // Service-role client bypasses RLS. The portal/client table is anon-readable
 // but anon cannot UPDATE documents/INSERT activities — we authorise the
 // request ourselves via the portal_token match.
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return null
-  return createServiceClient(url, key)
-}
-
-export async function createDocument(prevState: { error?: string } | undefined, formData: FormData) {
-  const name = formData.get('name') as string
-  const docType = formData.get('docType') as string
-  const clientId = formData.get('clientId') as string
-
-  if (!name) return { error: 'Name is required.' }
-
-  const supabase = await createServerSupabaseClient()
-  const { data: doc, error } = await supabase
-    .from('documents')
-    .insert({ name, doc_type: docType || 'contract', content: '', client_id: clientId || null })
-    .select('id')
-    .single()
-
-  if (error || !doc) return { error: error?.message || 'Failed to create document.' }
-
-  revalidatePath('/dashboard/documents')
-  redirect(`/dashboard/documents/${doc.id}`)
-}
-
-export async function updateDocument(prevState: { error?: string } | undefined, formData: FormData) {
-  const docId = formData.get('docId') as string
-  const name = formData.get('name') as string
-  const docType = formData.get('docType') as string
-  const content = formData.get('content') as string
-  const clientId = formData.get('clientId') as string
-
-  if (!name) return { error: 'Name is required.' }
-
-  const supabase = await createServerSupabaseClient()
-
-  // Preserve client-only fields (feedback array, signature) — the editor form
-  // doesn't track these, so a save would otherwise wipe them.
-  let mergedContent = content || ''
-  try {
-    const incoming = content ? JSON.parse(content) : null
-    if (incoming && typeof incoming === 'object') {
-      const { data: existing } = await supabase.from('documents').select('content').eq('id', docId).single()
-      if (existing?.content) {
-        const prior = JSON.parse(existing.content) as { feedback?: unknown; form?: Record<string, unknown> }
-        const merged = { ...incoming } as { feedback?: unknown; form?: Record<string, unknown> }
-        if (Array.isArray(prior?.feedback)) merged.feedback = prior.feedback
-        const priorForm = prior?.form as Record<string, unknown> | undefined
-        if (priorForm?.clientSignature) {
-          merged.form = {
-            ...(merged.form ?? {}),
-            clientSignature: priorForm.clientSignature,
-            clientSignedAt: priorForm.clientSignedAt,
-            clientSignedAtISO: priorForm.clientSignedAtISO,
-          }
-        }
-        mergedContent = JSON.stringify(merged)
-      }
-    }
-  } catch { /* keep original content */ }
-
-  await supabase.from('documents').update({ name, doc_type: docType || 'contract', content: mergedContent, client_id: clientId || null }).eq('id', docId)
-
-  revalidatePath('/dashboard/documents')
-  revalidatePath(`/dashboard/documents/${docId}`)
-  return {}
-}
-
-export async function deleteDocument(docId: string) {
-  const supabase = await createServerSupabaseClient()
-  await supabase.from('documents').delete().eq('id', docId)
-  revalidatePath('/dashboard/documents')
-  redirect('/dashboard/documents')
-}
+const getAdminClient = createAdminClient
 
 export async function signDocumentByClient(
   prevState: { error?: string; success?: boolean } | undefined,

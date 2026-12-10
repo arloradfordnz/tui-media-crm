@@ -33,10 +33,10 @@ export default function DocumentsTable({ rows }: { rows: DocumentRow[] }) {
       <table className="w-full record-table docs-table">
         <thead>
           <tr>
-            <th className="table-header text-left">Client &amp; Document</th>
-            <th className="table-header text-left">Type</th>
-            <th className="table-header text-left">Created</th>
-            <th className="table-header text-right">Status</th>
+            <th className="table-header text-left" style={{ width: '46%' }}>Client &amp; Document</th>
+            <th className="table-header text-left" style={{ width: '16%' }}>Type</th>
+            <th className="table-header text-left" style={{ width: '16%' }}>Created</th>
+            <th className="table-header text-right" style={{ width: '22%' }}>Status</th>
           </tr>
         </thead>
         <tbody>
@@ -50,7 +50,7 @@ export default function DocumentsTable({ rows }: { rows: DocumentRow[] }) {
                     <span className="avatar avatar-sm shrink-0" aria-hidden="true">
                       {d.client ? getInitials(d.client.name) : <FileText className="w-3.5 h-3.5" />}
                     </span>
-                    <Link href={d.href} className="job-identity-text">
+                    <Link href={d.href} className="job-identity-text row-link">
                       <span className="job-identity-client">{d.client?.name ?? 'No client'}</span>
                       <span className="job-identity-job">{d.name}</span>
                     </Link>

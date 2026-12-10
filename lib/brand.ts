@@ -124,15 +124,6 @@ export function resolveBrand(jobBrand: string | null | undefined, clientBrand: s
 }
 
 /**
- * The contract party line, exported on its own for the contract rewrite
- * (fixed terms plus a one-page project sheet), which owns
- * lib/contract-drafting.ts.
- */
-export function contractPartyLine(brand: string | null | undefined): string {
-  return brandIdentity(brand).partyLine
-}
-
-/**
  * A portal sign-in page link that keeps the brand. Those pages come before a
  * session, so the link is the only thing that knows. Tui Media links are left
  * exactly as they were.

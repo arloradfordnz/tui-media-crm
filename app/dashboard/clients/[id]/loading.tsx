@@ -19,6 +19,8 @@ export default function ClientRecordLoading() {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <Line w={190} h={36} r={999} />
           <Line w={150} h={36} r={999} />
+          {/* Type badge, then status. */}
+          <Line w={96} h={24} r={999} />
           <Line w={64} h={24} r={999} />
         </div>
       </div>

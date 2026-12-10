@@ -8,8 +8,10 @@ import Link from 'next/link'
 import { ChevronLeft, ChevronRight, Plus, X, Trash2, Calendar, Link2, Check } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
 import DatePicker from '@/components/DatePicker'
+import TimeSelect from '@/components/TimeSelect'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import Field from '@/components/Field'
+import { APP_URL } from '@/lib/app-config'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -155,7 +157,7 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
     }))
     .filter((g) => g.events.length > 0)
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
+  const appUrl = APP_URL
   const webcalUrl = feedToken
     ? `webcal://${appUrl.replace(/^https?:\/\//, '')}/api/calendar/feed.ics?token=${encodeURIComponent(feedToken)}`
     : null
@@ -348,7 +350,7 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
               <button onClick={() => setShowModal(false)} className="btn-icon"><X className="w-5 h-5" /></button>
             </div>
             <form action={action} className="space-y-4">
-              <Field label="Title *">
+              <Field label="Title">
                 <input name="title" required className="field-input" placeholder="Event title" />
       </Field>
               <div className="grid grid-cols-2 gap-4">
@@ -370,10 +372,10 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Start Time">
-                  <input name="startTime" type="time" className="field-input" />
+                  <TimeSelect name="startTime" />
       </Field>
                 <Field label="End Time">
-                  <input name="endTime" type="time" className="field-input" />
+                  <TimeSelect name="endTime" />
       </Field>
               </div>
               <LinkPickers jobs={jobs} clients={clients} />

@@ -1,3 +1,4 @@
+import type { PortalPerson } from '@/app/actions/portal-people'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { displayLifetimeValue } from '@/lib/lifetime-value'
 import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
@@ -30,12 +31,30 @@ export default async function ClientDetailPage({ params, searchParams }: { param
     try {
       const admin = createAdminClient()
       if (!admin) return null
-      const { data: link } = await admin.from('client_users').select('user_id').eq('client_id', id).limit(1).maybeSingle()
+      const { data: link } = await admin.from('client_users').select('user_id').eq('client_id', id).eq('is_primary', true).maybeSingle()
       if (!link?.user_id) return null
       const { data } = await admin.auth.admin.getUserById(link.user_id as string)
       return data?.user?.last_sign_in_at ?? null
     } catch {
       return null
+    }
+  })()
+
+  // Everyone in the portal besides the main contact (app/actions/portal-people.ts).
+  const portalPeoplePromise = (async (): Promise<PortalPerson[]> => {
+    try {
+      const admin = createAdminClient()
+      if (!admin) return []
+      const { data: rows } = await admin.from('client_users').select('user_id, name, created_at').eq('client_id', id).eq('is_primary', false).order('created_at')
+      const users = await Promise.all((rows ?? []).map((r) => admin.auth.admin.getUserById(r.user_id as string)))
+      return (rows ?? []).map((r, i) => ({
+        userId: r.user_id as string,
+        name: (r.name as string | null) ?? '',
+        email: users[i].data?.user?.email ?? '',
+        lastSignInAt: users[i].data?.user?.last_sign_in_at ?? null,
+      }))
+    } catch {
+      return []
     }
   })()
 
@@ -99,6 +118,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
     portalInvitedAt,
     rebrandFields,
     portalSignedInAt,
+    portalPeople,
   ] = await Promise.all([
     supabase
       .from('clients')
@@ -125,6 +145,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
     portalInvitedAtPromise,
     rebrandFieldsPromise,
     portalSignedInAtPromise,
+    portalPeoplePromise,
   ])
 
   const client = clientResult.data as ClientRow | null
@@ -171,6 +192,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
     portalToken: client.portal_token ?? null,
     portalInvitedAt,
     portalSignedInAt,
+    portalPeople,
     // Set by createClient's redirect, for the toast saying the login went out.
     portalNotice: (portal === 'sent' || portal === 'failed' ? portal : null) as 'sent' | 'failed' | null,
     documents: (documents ?? []).map((d) => ({

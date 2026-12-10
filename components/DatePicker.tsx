@@ -24,7 +24,8 @@ function toDisplay(val: string): string {
   if (!val) return ''
   const [y, m, d] = val.split('-')
   if (!y || !m || !d) return ''
-  return `${m}/${d}/${y.slice(2)}`
+  // Day first, like formatDate() everywhere else in the app.
+  return `${d}/${m}/${y.slice(2)}`
 }
 
 function fromYMD(year: number, month: number, day: number): string {
@@ -34,7 +35,7 @@ function fromYMD(year: number, month: number, day: number): string {
 export default function DatePicker({
   name, defaultValue, required,
   value: controlledValue, onChange,
-  disabled, className = '', style, placeholder = 'MM/DD/YY',
+  disabled, className = '', style, placeholder = 'DD/MM/YY',
 }: Props) {
   const isControlled = controlledValue !== undefined
   const [internal, setInternal] = useState(defaultValue ?? '')

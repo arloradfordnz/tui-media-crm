@@ -6,7 +6,7 @@ import RevenueChart from '../RevenueChart'
 
 type Point = { label: string; value: number }
 
-// The Finance chart, built on the same component the dashboard used before it
+// The Money chart, built on the same component the dashboard used before it
 // moved here — smoothed line, gradient fill, hover crosshair with a
 // value pill, month labels underneath.
 //

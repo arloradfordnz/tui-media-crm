@@ -5,7 +5,6 @@ import PortalNotificationSettings from './PortalNotificationSettings'
 import IcloudCalendarSettings from './IcloudCalendarSettings'
 import IcloudPushSettings from './IcloudPushSettings'
 import MemorySettings from './MemorySettings'
-import MarketerSettings, { type MarketerRow } from './MarketerSettings'
 import { listMemories } from '@/lib/ai-memory'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { getCaldavConfig, STATUS_KEY } from '@/lib/icloud-push'
@@ -16,12 +15,12 @@ import { getAdminIps, getRequestIp } from '@/lib/admin-ip'
 export default async function SettingsPage() {
   const supabase = await createServerSupabaseClient()
 
-  // One wave for everything on the page. The iCloud config, the push status
-  // and the marketer list used to be two more rounds awaited after this one,
+  // One wave for everything on the page. The iCloud config and the push
+  // status used to be more rounds awaited after this one,
   // though none of them depends on anything here. The identity joins it too:
   // the dashboard layout has already resolved it for this request.
   const admin = createAdminClient()
-  const [user, retainerInvoiceDay, adminIps, requestIp, icloudUrl, memories, caldav, pushStatus, authListRes] = await Promise.all([
+  const [user, retainerInvoiceDay, adminIps, requestIp, icloudUrl, memories, caldav, pushStatus] = await Promise.all([
     getVerifiedUser(),
     getAppSetting('retainer_invoice_day'),
     getAdminIps(),
@@ -32,18 +31,7 @@ export default async function SettingsPage() {
     // is saved. Status is what the last push did, so a failure is visible.
     admin ? getCaldavConfig(admin) : null,
     admin ? admin.from('kv_cache').select('value').eq('key', STATUS_KEY).maybeSingle() : null,
-    admin ? admin.auth.admin.listUsers({ perPage: 1000 }) : null,
   ])
-  const authList = authListRes?.data ?? null
-
-  const marketers: MarketerRow[] = (authList?.users ?? [])
-    .filter((u) => u.app_metadata?.role === 'marketer')
-    .map((u) => ({
-      id: u.id,
-      email: u.email ?? '',
-      name: (u.user_metadata?.name as string | undefined) ?? '',
-      lastSignInAt: u.last_sign_in_at ?? null,
-    }))
 
   return (
     <div className="space-y-6">
@@ -70,9 +58,6 @@ export default async function SettingsPage() {
 
       {/* Tui's long-term memory */}
       <MemorySettings memories={memories} />
-
-      {/* Marketing login */}
-      <MarketerSettings marketers={marketers} />
 
       {/* Change Password */}
       <SettingsForm email={user?.email} />

@@ -29,6 +29,18 @@ export const CATEGORY_LABELS: Record<string, string> = {
 }
 
 /**
+ * The client's type as one label, the same on the Clients and Jobs lists.
+ * Volunteer is a flag rather than a category of its own, because a volunteer
+ * client can still be monthly social media (and the monthly machinery keys
+ * off the 'retainer' category), so it rides along with the category.
+ */
+export function clientTypeLabel(category: string | null, volunteer: boolean): string | null {
+  const base = category ? (CATEGORY_LABELS[category] ?? category.replace(/_/g, ' ')) : null
+  if (volunteer) return base ? `${base} · Volunteer` : 'Volunteer'
+  return base
+}
+
+/**
  * The Industry dropdown. 'Other' covers anything that broadly fits — the
  * rebrand copy names construction, marine, agriculture and tourism as the
  * work that suits best, but that is positioning for the website, not a rule

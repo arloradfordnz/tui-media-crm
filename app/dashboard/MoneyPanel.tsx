@@ -14,10 +14,10 @@ import TransactionsCard, { TxSkeleton, type RecentTx } from './TransactionsCard'
  * rendered inside a <Suspense> on the dashboard and STREAMS in behind the rest
  * of the screen. First paint is unchanged; the chart lands a moment later.
  *
- * In and Out click to isolate their line, the same as on Finance — a figure
+ * In and Out click to isolate their line, the same as on Money — a figure
  * that looks identical to one on another page has to behave like it. What
  * this panel still does NOT carry is the range control, the table and the
- * transaction list: those are the reasons to open Finance.
+ * transaction list: those are the reasons to open Money.
  */
 
 const MONTHS = 6
@@ -81,7 +81,7 @@ export default async function MoneyPanel({ fill = false }: { fill?: boolean } = 
     return (
       <Shell fill={fill}>
         <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
-          No Xero figures yet. <Link href="/dashboard/finance" style={{ color: 'var(--accent)' }}>Connect Xero</Link> to see money
+          No Xero figures yet. <Link href="/dashboard/money" style={{ color: 'var(--accent)' }}>Connect Xero</Link> to see money
           in against money out here.
         </p>
       </Shell>
@@ -149,8 +149,8 @@ function Shell({ children, fill = false }: { children: React.ReactNode; fill?: b
     <section className={`today-money${fill ? ' money-fill' : ''}`}>
       <div className="section-head">
         <h2 className="section-heading">Money</h2>
-        <Link href="/dashboard/finance" className="section-head-meta" style={{ color: 'var(--accent)' }}>
-          Finance <ArrowUpRight className="w-3 h-3 inline" />
+        <Link href="/dashboard/money" className="section-head-meta" style={{ color: 'var(--accent)' }}>
+          Money <ArrowUpRight className="w-3 h-3 inline" />
         </Link>
       </div>
       <div className="card">{children}</div>

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 import Anthropic from '@anthropic-ai/sdk'
 import { fetchXeroSummary } from '@/lib/xero'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
 import { nzDay } from '@/lib/format'
+import { MODEL_FAST } from '@/lib/ai-models'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -22,11 +23,8 @@ function isAuthorized(req: NextRequest): boolean {
 export async function GET(req: NextRequest) {
   if (!isAuthorized(req)) return unauthorized()
 
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false } },
-  )
+  const supabase = createAdminClient()
+  if (!supabase) return NextResponse.json({ error: 'Server missing SUPABASE_SERVICE_ROLE_KEY' }, { status: 500 })
 
   const force = req.nextUrl.searchParams.get('force') === '1'
   if (!force) {
@@ -46,7 +44,12 @@ export async function GET(req: NextRequest) {
   const todayISO = nzDay(now)
   const startOfMonth = `${todayISO.slice(0, 7)}-01`
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000).toISOString()
-  const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400000).toISOString()
+  // The three whole calendar months before this one. This was "90 days ago
+  // until the 1st" divided by 2, which is neither three months nor two: on the
+  // 1st it spanned three months, by the 28th barely two, so the average that
+  // Tui compares this month against drifted by half over the month.
+  const [nzY, nzM] = todayISO.split('-').map(Number)
+  const priorStart = new Date(Date.UTC(nzY, nzM - 4, 1)).toISOString().slice(0, 10)
 
   const [
     { data: deliveredMonth },
@@ -59,7 +62,7 @@ export async function GET(req: NextRequest) {
     { data: recentActivity },
   ] = await Promise.all([
     supabase.from('jobs').select('quote_value, delivered_at').eq('status', 'delivered').gte('delivered_at', startOfMonth),
-    supabase.from('jobs').select('quote_value, delivered_at').eq('status', 'delivered').gte('delivered_at', ninetyDaysAgo).lt('delivered_at', startOfMonth),
+    supabase.from('jobs').select('quote_value, delivered_at').eq('status', 'delivered').gte('delivered_at', priorStart).lt('delivered_at', startOfMonth),
     supabase.from('jobs').select('status, quote_value'),
     supabase.from('clients').select('*', { count: 'exact', head: true }).in('pipeline_stage', ['enquiry', 'discovery']),
     supabase.from('jobs').select('*', { count: 'exact', head: true }).eq('status', 'review'),
@@ -69,7 +72,7 @@ export async function GET(req: NextRequest) {
   ])
 
   const revenueMonth = (deliveredMonth ?? []).reduce((s, j) => s + (j.quote_value || 0), 0)
-  const revenuePrevAvg = ((deliveredPrev ?? []).reduce((s, j) => s + (j.quote_value || 0), 0)) / 2 // 2 prior months avg
+  const revenuePrevAvg = ((deliveredPrev ?? []).reduce((s, j) => s + (j.quote_value || 0), 0)) / 3
   const pipelineValue = (pipelineJobs ?? [])
     .filter((j) => !['delivered', 'archived'].includes(j.status))
     .reduce((s, j) => s + ((j as { quote_value?: number }).quote_value || 0), 0)
@@ -115,8 +118,9 @@ export async function GET(req: NextRequest) {
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
 
   const message = await anthropic.messages.create({
-    model: 'claude-haiku-4-5-20251001',
-    max_tokens: 600,
+    model: MODEL_FAST,
+    output_config: { effort: 'low' },
+    max_tokens: 2048,
     system: `You are a business health analyst for Tui Media (videography, photography and marketing, Nelson NZ — sole operator Arlo Radford).
 Your job: read the daily snapshot and produce a tight, honest assessment.
 

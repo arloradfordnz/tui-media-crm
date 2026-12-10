@@ -206,7 +206,7 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
 
   const statusChanged = status && status !== job.status
 
-  await supabase.from('jobs').update({
+  const { error: updateError } = await supabase.from('jobs').update({
     name,
     shoot_date: shootDate ? new Date(shootDate).toISOString() : null,
     // The job page edits locations in its own Shoot locations card (which
@@ -241,6 +241,9 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
     // so it must not drift when the job is edited later.
     ...(statusChanged && status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
   }).eq('id', jobId)
+  // A failed save used to fall through to the redirect, so the form closed as
+  // if it had worked and the edit was simply gone.
+  if (updateError) return { error: `Couldn't save the job: ${updateError.message}` }
 
   if (statusChanged) {
     await logStatusChange(jobId, job.client_id, name, status)
@@ -268,12 +271,16 @@ async function logStatusChange(jobId: string, clientId: string | null, jobName: 
 export async function updateJobStatus(jobId: string, newStatus: string) {
   const supabase = await createServerSupabaseClient()
   const { data: job } = await supabase.from('jobs').select('client_id, name, status').eq('id', jobId).single()
-  if (!job) return
+  if (!job) throw new Error('Job not found.')
 
-  await supabase.from('jobs').update({
+  // Thrown, not returned: the quick status menu changes the badge before this
+  // runs and reverts it when the call fails, which it could not do while a
+  // refused update (a status the database rejects) still reported success.
+  const { error } = await supabase.from('jobs').update({
     status: newStatus,
     ...(newStatus === 'delivered' && job.status !== 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
   }).eq('id', jobId)
+  if (error) throw new Error(`Couldn't change the status: ${error.message}`)
   await logStatusChange(jobId, job.client_id, job.name, newStatus)
 
   revalidatePath('/dashboard/jobs')
@@ -306,41 +313,38 @@ export async function toggleTask(taskId: string, completed: boolean) {
 export async function addRevision(prevState: { error?: string } | undefined, formData: FormData) {
   const jobId = formData.get('jobId') as string
   const request = formData.get('request') as string
-  const deliverableId = (formData.get('deliverableId') as string | null) || null
+  const fileId = (formData.get('fileId') as string | null) || null
 
+  if (!fileId) return { error: 'Choose which video or photo the changes are for.' }
   if (!request) return { error: 'Please describe the changes requested.' }
 
   const supabase = await createServerSupabaseClient()
-  const [{ data: job }, { data: deliverable }] = await Promise.all([
+  // Every revision is about one file. Its deliverable comes from the file, and
+  // the join to deliverables confirms the file is on this job.
+  const [{ data: job }, { data: file }] = await Promise.all([
     supabase.from('jobs').select('revisions_used, client_id, name').eq('id', jobId).single(),
-    deliverableId
-      ? supabase.from('deliverables').select('id, title, revisions_used').eq('id', deliverableId).eq('job_id', jobId).single()
-      : Promise.resolve({ data: null }),
+    supabase.from('delivery_files').select('id, original_name, deliverables!inner(id, title, revisions_used, job_id)').eq('id', fileId).eq('deliverables.job_id', jobId).maybeSingle(),
   ])
   if (!job) return { error: 'Job not found.' }
+  if (!file) return { error: 'That file is not on this job.' }
+  const deliverable = file.deliverables as unknown as { id: string; title: string; revisions_used: number | null }
 
   // Tied to a video, the round counts that video's rounds, the same as a
   // request from the portal. Either way the job's own tally still goes up.
   const jobUsed = job.revisions_used + 1
-  const round = deliverable ? (deliverable.revisions_used ?? 0) + 1 : jobUsed
-  const label = deliverable ? `"${deliverable.title}" round ${round}` : `Revision round ${round}`
+  const round = (deliverable.revisions_used ?? 0) + 1
+  const label = `"${file.original_name}" round ${round}`
 
   await Promise.all([
-    supabase.from('revisions').insert({ job_id: jobId, deliverable_id: deliverable?.id ?? null, round, request }),
+    supabase.from('revisions').insert({ job_id: jobId, deliverable_id: deliverable.id, delivery_file_id: file.id, round, request }),
     supabase.from('jobs').update({ revisions_used: jobUsed }).eq('id', jobId),
-    deliverable ? supabase.from('deliverables').update({ revisions_used: round }).eq('id', deliverable.id) : Promise.resolve(),
+    supabase.from('deliverables').update({ revisions_used: round }).eq('id', deliverable.id),
     supabase.from('activities').insert({ action: 'revision_requested', details: `${label} requested`, job_id: jobId, client_id: job.client_id }),
-    supabase.from('notifications').insert({ title: 'Revision Requested', message: `${deliverable ? `"${deliverable.title}" round ${round}` : `Round ${round}`} for "${job.name}"`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
+    supabase.from('notifications').insert({ title: 'Revision Requested', message: `${label} for "${job.name}"`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
   ])
 
   revalidatePath(`/dashboard/jobs/${jobId}`)
   return {}
-}
-
-export async function markRevisionDone(revisionId: string, jobId: string) {
-  const supabase = await createServerSupabaseClient()
-  await supabase.from('revisions').update({ status: 'done' }).eq('id', revisionId)
-  revalidatePath(`/dashboard/jobs/${jobId}`)
 }
 
 // Accept, decline, or reply to a client revision request. Accept/decline set the

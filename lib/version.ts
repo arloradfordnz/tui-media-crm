@@ -212,4 +212,5 @@
 // 3.58.0 — Portal photo sets: tapping a photo opens it full size again (the viewer was positioned inside the card, whose contain: layout trapped it above the screen; it now renders on the page body). Download all, and Select to tick the photos to download.
 // 3.58.1 — Revisions on a job are grouped under the video they're for, adding one lets you pick the video, and the Monday briefing names the video too.
 // 3.58.2 — Download on a job's delivered file saves the actual video: it was a blank link, so the browser saved the dashboard page under the video's name. Download links also keep macrons and dashes in filenames.
-export const APP_VERSION = '3.58.2'
+// 3.59.0 — Template cleanup and a deep visual and mobile pass. Money and Finance are one page, icon animations and the Leads tab are gone, and backend bugs are fixed (duplicate proposal emails, Xero failures read as "nothing owed", calendar dates a day early). Revisions name the exact video or photo, extra people can be added to a client's portal, the marketing login is removed, every dropdown is the app's own (lint enforced) with no scrollbars, whole rows open their record, Volunteer moved into Type, and the Jobs list shows the client's type.
+export const APP_VERSION = '3.59.0'

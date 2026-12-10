@@ -7,6 +7,7 @@
 // and writes a shot list from them on request, saved on the event.
 
 import Anthropic from '@anthropic-ai/sdk'
+import { MODEL_FAST } from '@/lib/ai-models'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any
@@ -117,16 +118,6 @@ export async function getShootPack(db: Db, eventId: string): Promise<ShootPack |
   }
 }
 
-/** Shoots on a NZ day, for the Today row. */
-export async function shootsOn(db: Db, day: string): Promise<{ id: string; title: string; startTime: string | null; day: string }[]> {
-  const from = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString()
-  const to = new Date(Date.parse(`${day}T00:00:00Z`) + 2 * 86400000).toISOString()
-  const { data } = await db.from('events').select('id, title, date, start_time').eq('event_type', 'shoot').gte('date', from).lt('date', to)
-  return ((data ?? []) as { id: string; title: string; date: string; start_time: string | null }[])
-    .map((e) => ({ id: e.id, title: e.title, startTime: e.start_time, day: eventDay(e.date) }))
-    .filter((e) => e.day === day)
-}
-
 const SHOT_LIST_SYSTEM = `You plan shoots for Arlo, a solo videographer in Nelson, New Zealand (Tui Media: short social videos and event films for local businesses; weddings under his own name). Write the shot list he will look at on his phone on the morning of the shoot.
 
 Work only from what you are given. Never invent names, places, products or times. Where the brief is thin, keep the shots general rather than guessing specifics.
@@ -160,7 +151,7 @@ export async function writeShotList(db: Db, eventId: string): Promise<{ ok: true
     const res = await anthropic.messages.create({
       // Thinking draws on max_tokens; low effort with room to spare, as in
       // the chat route.
-      model: 'claude-haiku-5-5',
+      model: MODEL_FAST,
       output_config: { effort: 'low' },
       max_tokens: 3000,
       system: SHOT_LIST_SYSTEM,

@@ -9,6 +9,8 @@ import { formatNZD, formatDate, statusLabel, statusBadgeClass, timeAgo, stripJob
 import Link from 'next/link'
 import { ArrowLeft, Trash2, Briefcase, MessageSquare, StickyNote, UserCircle, Copy, Check, FileText, ExternalLink, Camera, Receipt, ClipboardList } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
+import PortalPeople from './PortalPeople'
+import type { PortalPerson } from '@/app/actions/portal-people'
 import {
   INTEREST_OPTIONS, CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, START_OPTIONS, DECISION_OPTIONS, CAPACITY_OPTIONS,
   bandFor, withCurrent,
@@ -17,7 +19,8 @@ import DatePicker from '@/components/DatePicker'
 import Field from '@/components/Field'
 import ClientPhotos from './ClientPhotos'
 import PortalAccountButton, { PortalStatus } from './PortalAccountButton'
-import { CLIENT_CATEGORIES, INDUSTRIES, BRANDS } from '@/lib/client-fields'
+import { CLIENT_CATEGORIES, INDUSTRIES, BRANDS, clientTypeLabel } from '@/lib/client-fields'
+import { APP_URL } from '@/lib/app-config'
 
 const PIPELINE_STAGES = ['enquiry', 'discovery', 'proposal', 'negotiation', 'won']
 const LEAD_SOURCES = ['Referral', 'Website Application', 'Website', 'Social Media', 'Google', 'Word of Mouth', 'Other']
@@ -63,6 +66,8 @@ type ClientData = {
   portalSignedInAt: string | null
   /** 'sent' | 'failed' straight after creating the client, for the toast. */
   portalNotice: 'sent' | 'failed' | null
+  /** Everyone in the portal besides the main contact. */
+  portalPeople: PortalPerson[]
   documents: { id: string; name: string; docType: string; updatedAt: string }[]
   jobs: { id: string; name: string; jobType: string | null; status: string; quoteValue: number | null; shootDate: string | null }[]
   activities: { id: string; action: string; details: string | null; createdAt: string; job: { name: string } | null }[]
@@ -133,7 +138,7 @@ function RetainerSchedule({
                 <span className="text-sm tabular-nums" style={{ color: colour }}>
                   {backlog?.openEnded ? m.uploaded : `${m.uploaded}/${m.expected}`}
                 </span>
-                <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+                <span className="text-sm truncate min-w-0" style={{ color: 'var(--text-tertiary)' }}>
                   {backlog?.openEnded
                     ? `${m.uploaded === 1 ? 'video' : 'videos'}${m.isCurrentMonth ? ' so far' : ''}`
                     : m.isCurrentMonth
@@ -142,10 +147,10 @@ function RetainerSchedule({
                       ? 'job never created'
                       : done
                         ? 'delivered'
-                        : `${m.missing} outstanding`}
+                        : `${m.missing} owed`}
                 </span>
                 {m.jobId && (
-                  <Link href={`/dashboard/jobs/${m.jobId}`} className="text-xs ml-auto" style={{ color: 'var(--accent)' }}>
+                  <Link href={`/dashboard/jobs/${m.jobId}`} className="text-xs ml-auto hit-pad" style={{ color: 'var(--accent)' }}>
                     Open
                   </Link>
                 )}
@@ -193,8 +198,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
   const [confirmSpec, setConfirm] = useState<ConfirmSpec | null>(null)
   const toast = useToast()
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
-  const portalLink = client.portalToken ? `${appUrl}/portal/client/${client.portalToken}` : null
+  const portalLink = client.portalToken ? `${APP_URL}/portal/client/${client.portalToken}` : null
 
   async function copyPortalLink() {
     if (!portalLink) return
@@ -247,7 +251,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
 
   return (
     <div className="space-y-6">
-      <Link href="/dashboard/clients" className="inline-flex items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+      <Link href="/dashboard/clients" className="inline-flex items-center gap-2 text-sm hit-pad" style={{ color: 'var(--text-secondary)' }}>
         <ArrowLeft className="w-4 h-4" /> Back to Clients
       </Link>
 
@@ -280,7 +284,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
             notice={client.portalNotice}
             email={client.email}
           />
-          {client.isVolunteer && <span className="badge badge-accent">Volunteer</span>}
+          {clientTypeLabel(client.clientCategory, client.isVolunteer) && <span className="badge badge-accent">{clientTypeLabel(client.clientCategory, client.isVolunteer)}</span>}
           <span className={`badge ${statusBadgeClass(client.status)}`}>{statusLabel(client.status)}</span>
         </div>
       </div>
@@ -289,7 +293,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
       <div className="grid grid-cols-3 gap-3 sm:gap-4 stat-strip">
         <div className="stat-card">
           {/* Volunteer work has no value to show, and $0 reads as unbilled. */}
-          <div className="stat-value">{client.isVolunteer && !client.lifetimeValue ? 'Volunteer' : formatNZD(client.lifetimeValue)}</div>
+          <div className="stat-value">{formatNZD(client.lifetimeValue)}</div>
           <div className="stat-label">{client.isVolunteer && !client.lifetimeValue ? 'Unpaid work' : 'Lifetime Value'}</div>
         </div>
         <div className="stat-card">
@@ -320,10 +324,11 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
 
       {/* Tab content */}
       {tab === 'details' && (
+        <>
         <form action={action} className="card space-y-5">
           <input type="hidden" name="clientId" value={client.id} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Client / Business Name *">
+            <Field label="Client / Business Name">
               <input name="name" required defaultValue={client.name} className="field-input" />
       </Field>
             <Field label="Key Contact Person">
@@ -526,6 +531,8 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
             <button type="submit" disabled={pending} className="btn-primary">{pending ? 'Saving...' : 'Save Changes'}</button>
           </div>
         </form>
+        <PortalPeople clientId={client.id} clientName={client.name} people={client.portalPeople} />
+        </>
       )}
 
       {tab === 'jobs' && (
@@ -551,7 +558,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
                 {client.jobs.map((j) => (
                   <tr key={j.id} className="table-row">
                     <td className="px-4 py-3">
-                      <Link href={`/dashboard/jobs/${j.id}`} className="text-sm font-medium" style={{ color: 'var(--accent)' }}>{stripJobPrefix(j.name)}</Link>
+                      <Link href={`/dashboard/jobs/${j.id}`} className="text-sm font-medium row-link" style={{ color: 'var(--accent)' }}>{stripJobPrefix(j.name)}</Link>
                     </td>
                     <td className="px-4 py-3 hidden sm:table-cell">
                       {j.jobType && <span className="badge badge-muted">{statusLabel(j.jobType)}</span>}

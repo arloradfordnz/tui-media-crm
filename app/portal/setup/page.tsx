@@ -50,7 +50,7 @@ export default async function PortalSetupPage({ searchParams }: { searchParams: 
   // No token: a signed-in client changing their password.
   const user = await getVerifiedUser()
   const role = user?.app_metadata?.role
-  if (!user || (role !== 'client' && role !== 'marketer')) redirect('/portal/login')
+  if (!user || role !== 'client') redirect('/portal/login')
 
   let clientBrand: string | null = null
   if (role === 'client') {

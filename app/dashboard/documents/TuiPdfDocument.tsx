@@ -3,6 +3,7 @@ import type { DocumentProps } from '@react-pdf/renderer'
 import type { Style } from '@react-pdf/types'
 import { cloneElement, type ReactElement } from 'react'
 import { brandIdentity, type BrandIdentity } from '@/lib/brand'
+import { APP_URL } from '@/lib/app-config'
 
 // Bricolage Grotesque is Tui Media's brand typeface (see the site's
 // PALETTES.md / wireframe). These are static-weight TTFs pulled from the
@@ -131,7 +132,7 @@ export function TuiLogo({ fill = C.black }: { fill?: string }) {
 /* An absolute URL for a file in public/: react-pdf fetches images itself. The
    PDFs are made in the browser, so the page's own origin serves them. */
 function publicUrl(path: string) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : (process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz')
+  const origin = typeof window !== 'undefined' ? window.location.origin : APP_URL
   return `${origin}${path}`
 }
 

@@ -100,13 +100,13 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           <table className="w-full record-table">
             <thead>
               <tr>
-                <th className="table-header text-left">Client</th>
-                <th className="table-header text-left">Email</th>
-                <th className="table-header text-left">Location</th>
-                <th className="table-header text-left">Type</th>
-                <th className="table-header text-right">Jobs</th>
-                <th className="table-header text-right">Value</th>
-                <th className="table-header text-right">Status</th>
+                <th className="table-header text-left" style={{ width: '24%' }}>Client</th>
+                <th className="table-header text-left" style={{ width: '16%' }}>Email</th>
+                <th className="table-header text-left col-wide-only" style={{ width: '11%' }}>Location</th>
+                <th className="table-header text-left" style={{ width: '20%' }}>Type</th>
+                <th className="table-header text-right col-wide-only" style={{ width: '9%' }}>Jobs</th>
+                <th className="table-header text-right" style={{ width: '10%' }}>Value</th>
+                <th className="table-header text-right" style={{ width: '10%' }}>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -116,7 +116,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                 return (
                   <tr key={c.id} className="table-row">
                     <td className="px-4 py-4" data-role="primary">
-                      <Link href={`/dashboard/clients/${c.id}`} className="flex items-center gap-3">
+                      <Link href={`/dashboard/clients/${c.id}`} className="flex items-center gap-3 row-link">
                         <div className="avatar avatar-md">{getInitials(c.name)}</div>
                         <div>
                           <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{c.name}</p>
@@ -131,14 +131,15 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                       </Link>
                     </td>
                     <td className="px-4 py-4 text-sm" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{c.email || <span className="cell-empty">—</span>}</td>
-                    <td className="px-4 py-4 text-sm" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{c.location || <span className="cell-empty">—</span>}</td>
+                    <td className="px-4 py-4 text-sm col-wide-only" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{c.location || <span className="cell-empty">—</span>}</td>
                     <td className="px-4 py-4" data-role="secondary">
-                      <QuickCategory clientId={c.id} category={c.client_category} />
+                      <QuickCategory clientId={c.id} category={c.client_category} volunteer={!!c.is_volunteer} />
                     </td>
-                    <td className="px-4 py-4 text-sm text-right" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{c.jobCount} {c.jobCount === 1 ? 'job' : 'jobs'}</td>
+                    <td className="px-4 py-4 text-sm text-right col-wide-only" data-role="secondary" style={{ color: 'var(--text-secondary)' }}>{c.jobCount} {c.jobCount === 1 ? 'job' : 'jobs'}</td>
                     <td className="px-4 py-4 text-sm text-right" data-role="secondary" style={{ color: 'var(--text-primary)' }}>
+                      {/* Volunteer shows in Type; unpaid work has no value. */}
                       {c.is_volunteer && !c.lifetime_value
-                        ? <span className="badge badge-accent">Volunteer</span>
+                        ? <span className="cell-empty">—</span>
                         : formatNZD(c.lifetime_value)}
                     </td>
                     <td className="px-4 py-4 text-right" data-role="trailing">

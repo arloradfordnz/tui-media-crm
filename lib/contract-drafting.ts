@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { MODEL_BEST, MODEL_SMART } from '@/lib/ai-models'
 
 // The contract drafter.
 //
@@ -21,7 +22,7 @@ import Anthropic from '@anthropic-ai/sdk'
 // and everything about the work itself comes from the deal, so each contract
 // is written for its own project.
 
-const MODEL = 'claude-opus-5-5'
+const MODEL = MODEL_BEST
 
 export const CONTRACT_DRAFTING_BRIEF = `You are drafting a services agreement for Tui Media, the way an experienced New Zealand commercial lawyer who acts for creative businesses would draft it: precise, balanced, and in plain English a small-business client can read in one sitting and sign with confidence. It must also be short: see LENGTH AND SHAPE.
 
@@ -327,41 +328,6 @@ ${draft.body}`)
   return { body: tightened.body, notes: tightened.notes || draft.notes }
 }
 
-/** Draft a complete contract from the agreed terms. */
-export async function draftContract(opts: {
-  parties: ContractParties
-  terms: string
-  /** The job record and client email summaries, for specifics. See USING THE BACKGROUND. */
-  background?: string
-  today: string
-}): Promise<DraftResult> {
-  const p = opts.parties
-  const facts = [
-    `Client legal name: ${p.clientLegalName || p.clientName}`,
-    p.clientLegalName && p.clientLegalName !== p.clientName && `Client trading name on file: ${p.clientName}`,
-    p.clientEntityType && `Client entity type: ${p.clientEntityType.replace(/_/g, ' ')}`,
-    `Signs for the Client: ${p.signatoryName || p.contactPerson || '[signatory name]'}${p.signatoryRole ? `, ${p.signatoryRole}` : ''}`,
-    p.contactPerson && `Client main contact: ${p.contactPerson}`,
-    p.clientEmail && `Client email: ${p.clientEmail}`,
-    p.clientPhone && `Client phone: ${p.clientPhone}`,
-    p.clientLocation && `Client location: ${p.clientLocation}`,
-    `Client type: ${p.clientIsBusiness ? 'a business acquiring the services for business purposes (in trade)' : 'an individual (consumer)'}`,
-    `Today's date: ${opts.today}`,
-  ].filter(Boolean).join('\n')
-
-  const user = `Draft the agreement.
-
-THE PARTIES
-${facts}
-
-THE DEAL (agreed terms, from Arlo)
-${opts.terms.trim()}${opts.background?.trim() ? `
-
-BACKGROUND FROM THE CRM (context only, the agreed terms win)
-${opts.background.trim()}` : ''}`
-  return keepWithinLength(await runDrafter(CONTRACT_DRAFTING_BRIEF, user))
-}
-
 /** Revise an existing contract per Arlo's instructions, changing only what he asked. */
 export async function reviseContract(opts: { currentBody: string; instructions: string; parties: ContractParties; today: string }): Promise<DraftResult> {
   const user = `Revise this existing agreement for ${opts.parties.clientName} (${opts.parties.clientIsBusiness ? 'a business client' : 'an individual client'}). Today is ${opts.today}.
@@ -391,7 +357,7 @@ ${opts.currentBody}`
 // does not match the text exactly once, it reports back and update_contract
 // falls through to the full reviseContract.
 
-const QUICK_MODEL = 'claude-sonnet-5-5'
+const QUICK_MODEL = MODEL_SMART
 
 const QUICK_EDIT_BRIEF = `You make small, exact edits to a Tui Media services agreement (New Zealand) that has already been drafted. You never rewrite it.
 

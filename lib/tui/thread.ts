@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase-admin'
 
-// The Tui thread. Telegram and every dashboard surface read and write the same
+// The Tui thread. Every dashboard surface reads and writes the same
 // sms_messages rows, so there is exactly one conversation with Tui regardless
 // of where you happen to be typing.
 export type ThreadMessage = {

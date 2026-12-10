@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-import { getAuthUser } from '@/lib/supabase-admin'
+import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -8,12 +7,9 @@ export async function POST(req: NextRequest) {
   const user = await getAuthUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const admin = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { auth: { persistSession: false } },
-  )
+  const admin = createAdminClient()
+  if (!admin) return NextResponse.json({ error: 'Server missing SUPABASE_SERVICE_ROLE_KEY' }, { status: 500 })
   await admin.from('connected_accounts').delete().eq('platform', 'xero')
 
-  return NextResponse.redirect(new URL('/dashboard/finance', req.url))
+  return NextResponse.redirect(new URL('/dashboard/money', req.url))
 }

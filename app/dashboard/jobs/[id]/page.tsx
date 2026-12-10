@@ -122,6 +122,8 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
       id: r.id,
       deliverableId: (r.deliverable_id as string | null) ?? null,
       videoTitle: (deliverables ?? []).find((d) => d.id === r.deliverable_id)?.title ?? null,
+      fileName: (deliverables ?? []).flatMap((d) => (d.delivery_files as unknown as { id: string; original_name: string }[]) ?? []).find((f) => f.id === r.delivery_file_id)?.original_name ?? null,
+      requestedBy: (r.requested_by as string | null) ?? null,
       round: r.round,
       request: r.request,
       status: r.status,

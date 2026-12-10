@@ -13,7 +13,7 @@ type Report = {
 }
 
 const SOURCES = [
-  { key: 'xero', label: 'Xero', href: '/dashboard/finance' },
+  { key: 'xero', label: 'Xero', href: '/dashboard/money' },
 ] as const
 
 function HealthScoreRing({ score }: { score: number | null }) {

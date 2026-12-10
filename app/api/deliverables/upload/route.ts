@@ -4,6 +4,7 @@ import { signedUploadUrl, deleteObject } from '@/lib/r2'
 import { sendPortalDeliveryEmail } from '@/lib/email'
 import { NextRequest, after } from 'next/server'
 import { isPhotoMime, makeThumb, markThumbReady } from '@/lib/thumbs'
+import { APP_URL } from '@/lib/app-config'
 
 // Step 1: client requests a presigned PUT URL and creates a pending DB row.
 // Step 2: client PUTs the file directly to R2 (bypasses this server — no size limit).
@@ -101,8 +102,7 @@ export async function PATCH(request: NextRequest) {
 
       if (job) {
         const client = job.clients as unknown as { name: string; email: string | null; portal_token: string | null }
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
-        const portalUrl = client.portal_token ? `${appUrl}/portal/client/${client.portal_token}` : null
+        const portalUrl = client.portal_token ? `${APP_URL}/portal/client/${client.portal_token}` : null
 
         if (notify && client.email && portalUrl) {
           await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id)

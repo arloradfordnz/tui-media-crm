@@ -11,7 +11,7 @@ export const metadata = { title: 'Assistant' }
 // fastest way to get an answer was the one surface the phone could not open.
 //
 // The sparkle button in the phone top bar (and the drawer) points here. ⌘K still works on desktop, and
-// this page and that overlay share one thread with Telegram. The dashboard
+// this page and that overlay share one thread. The dashboard
 // panel deliberately does not — see components/TuiThread.tsx.
 export default async function TuiPage() {
   const supabase = await createServerSupabaseClient()

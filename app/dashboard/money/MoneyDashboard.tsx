@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
-import Link from 'next/link'
+import { useState, useMemo, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
 import MoneyChart from './MoneyChart'
@@ -149,12 +148,12 @@ function TxTable({ txs }: { txs: XeroTransaction[] }) {
         <p style={{ fontSize: 'var(--t-sm)', color: 'var(--text-tertiary)', padding: '12px 0' }}>No transactions in this period.</p>
       ) : (
         <>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="tx-table-wrap tx-cq">
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--t-sm)' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--bg-border)' }}>
                   {['Date', 'Description', 'Ref', 'Status', 'Amount'].map((h) => (
-                    <th key={h} style={{
+                    <th key={h} className={h === 'Ref' ? 'tx-col-ref' : h === 'Status' ? 'tx-col-status' : undefined} style={{
                       padding: '5px 10px', textAlign: h === 'Amount' ? 'right' : 'left',
                       color: 'var(--text-tertiary)', fontWeight: 500,
                       fontSize: 'var(--t-xs)', whiteSpace: 'nowrap',
@@ -166,16 +165,16 @@ function TxTable({ txs }: { txs: XeroTransaction[] }) {
                 {shown.map((tx, i) => (
                   <tr key={tx.id + i} style={{ borderBottom: '1px solid var(--bg-border)' }}>
                     <td style={{ padding: '8px 10px', color: 'var(--text-tertiary)', whiteSpace: 'nowrap', fontSize: 'var(--t-xs)' }}>{fmtTxDate(tx.date)}</td>
-                    <td style={{ padding: '8px 10px', color: 'var(--text-primary)', maxWidth: 200 }}>
+                    <td style={{ padding: '8px 10px', color: 'var(--text-primary)', width: '100%', maxWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {tx.type === 'in'
                           ? <ArrowDownLeft style={{ width: 12, height: 12, color: 'var(--success)', flexShrink: 0 }} />
                           : <ArrowUpRight style={{ width: 12, height: 12, color: 'var(--danger)', flexShrink: 0 }} />}
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tx.description}</span>
+                        <span title={tx.description} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tx.description}</span>
                       </div>
                     </td>
-                    <td style={{ padding: '8px 10px', color: 'var(--text-tertiary)', fontSize: 'var(--t-2xs)' }}>{tx.reference ?? '—'}</td>
-                    <td style={{ padding: '8px 10px' }}>
+                    <td className="tx-col-ref" title={tx.reference ?? undefined} style={{ padding: '8px 10px', color: 'var(--text-tertiary)', fontSize: 'var(--t-2xs)' }}>{tx.reference ?? '—'}</td>
+                    <td className="tx-col-status" style={{ padding: '8px 10px' }}>
                       <span style={{
                         fontSize: 'var(--t-2xs)', padding: '2px 7px', borderRadius: 999, fontWeight: 500,
                         /* The value is lower-cased in the JSX below; a badge is
@@ -212,16 +211,19 @@ function TxTable({ txs }: { txs: XeroTransaction[] }) {
 
 // ─── Main dashboard ───────────────────────────────────────────────────────────
 
-export default function FinanceDashboard({
+export default function MoneyDashboard({
   summary,
   transactions,
   monthly,
   retainerInvoiceDay,
+  owed,
 }: {
   summary: XeroSummary
   transactions: XeroTransaction[]
   monthly: MonthlyPnl[]
   retainerInvoiceDay?: number
+  /** Unpaid invoices, rendered on the server and streamed in (page.tsx). */
+  owed: ReactNode
 }) {
   const [months, setMonths] = useState<MonthsWindow>(6)
 
@@ -325,11 +327,8 @@ export default function FinanceDashboard({
       )}
 
       <div>
-        <h1 className="page-title">Finance</h1>
-        <p className="page-subtitle">
-          Live from {summary.org_name ?? 'Xero'}. For who owes what, see{' '}
-          <Link href="/dashboard/money" style={{ color: 'var(--accent)' }}>Money</Link>.
-        </p>
+        <h1 className="page-title">Money</h1>
+        <p className="page-subtitle">Live from {summary.org_name ?? 'Xero'}.</p>
       </div>
 
       <section>
@@ -350,8 +349,7 @@ export default function FinanceDashboard({
           {losing && ' · you are spending more than you are bringing in'}
         </p>
         <p style={{ fontSize: 'var(--t-xs)', color: 'var(--text-tertiary)', margin: '4px 0 0' }}>
-          Cash basis, straight from Xero&apos;s profit and loss. Invoices raised but not yet paid are on{' '}
-          <Link href="/dashboard/money" style={{ color: 'var(--accent)' }}>Money</Link>.
+          Cash basis, straight from Xero&apos;s profit and loss. Invoices raised but not yet paid are under Who owes you.
         </p>
       </section>
 
@@ -388,6 +386,11 @@ export default function FinanceDashboard({
           <TopClients clients={topClients} />
         </div>
       </div>
+
+      <section className="space-y-3">
+        <h2 className="section-heading">Who owes you</h2>
+        {owed}
+      </section>
 
       <TxTable txs={filtered} />
     </div>

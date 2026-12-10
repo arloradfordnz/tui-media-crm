@@ -248,7 +248,9 @@ export default function RevenueChart({
         {/* X-axis labels */}
         {xs.map((x, i) => (
           <text
-            key={i} x={x} y={H - 4} textAnchor="middle"
+            // The last month sits on the right edge, so it is right-aligned:
+            // centred, half of it fell outside the SVG on a phone.
+            key={i} x={i === xs.length - 1 ? W - 2 : x} y={H - 4} textAnchor={i === xs.length - 1 ? 'end' : 'middle'}
             fill={indicator?.nearestIdx === i ? 'var(--text-primary)' : 'var(--text-tertiary)'}
             fontSize="12" style={{ fontFamily: 'inherit', transition: 'fill 120ms' }}
           >

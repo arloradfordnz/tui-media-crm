@@ -1,20 +1,15 @@
-// Confirming destructive actions over Telegram.
+// Confirming actions that leave the CRM.
 //
 // The executor (lib/ai-tools.ts) refuses anything in CONFIRM_TOOLS unless the
-// request carries a fingerprint of that exact call. The dashboard can pass one
-// directly; a text message has no approval channel, so this bridges the gap by
-// parking the proposed action and quoting Arlo a short code to reply with.
-//
-// Confirmation is matched on an exact literal code, never on intent. The model
-// does not decide whether Arlo agreed — a regex does. That matters because the
-// inbound channel is the one place an outsider could put words in front of the
-// assistant, and "yes"-detection is exactly the kind of thing a crafted
-// message could exploit.
+// request carries a fingerprint of that exact call. When it refuses, the chat
+// route parks the proposed call here, and the dashboard's Confirm button
+// redeems it by fingerprint (consumeApprovalByFingerprint), so the action that
+// runs is exactly the one that was shown.
 //
 // Every function here degrades to a no-op if the table is missing, so the app
 // keeps working before migration_assistant_pending_actions.sql has been run.
-// The cost of the table not existing is that destructive tools stay refused
-// over Telegram — which is the safe direction to fail in.
+// The cost of the table not existing is that confirm-gated tools stay refused,
+// which is the safe direction to fail in.
 
 // How long a quoted code stays live. Short on purpose: long enough to read a
 // text and reply, short enough that a stale "confirm" cannot fire a deletion
@@ -99,18 +94,22 @@ export async function consumeApprovalByFingerprint(
   const row = (data ?? [])[0]
   if (!row) return null
 
-  // Consume first, same as the code path: a double-clicked button must not be
-  // able to send the same invoice twice.
-  const { error: consumeError } = await supabase
+  // Consume first: a double-clicked button must not be able to send the same
+  // invoice twice. Two clicks can both get past the read above, so the update
+  // itself is the lock. Only the request whose update actually flipped the row
+  // (consumed_at was still null) gets to run it; the other one gets no row back.
+  const { data: consumed, error: consumeError } = await supabase
     .from('assistant_pending_actions')
     .update({ consumed_at: new Date().toISOString() })
     .eq('id', row.id)
     .is('consumed_at', null)
+    .select('id')
 
   if (consumeError) {
     console.error('[approvals] could not consume:', consumeError.message)
     return null
   }
+  if (!consumed?.length) return null
 
   return {
     fingerprint: row.fingerprint,
@@ -118,62 +117,5 @@ export async function consumeApprovalByFingerprint(
     toolName: row.tool_name,
     description: row.description,
     toolInput: (row.tool_input ?? {}) as Record<string, unknown>,
-  }
-}
-
-/**
- * Pull a confirmation code out of an inbound message.
- * Requires the literal word "confirm" — an agreeable-sounding message that
- * happens to contain four hex characters is not a confirmation.
- */
-export function parseConfirmation(body: string): string | null {
-  const match = /\bconfirm\s+([0-9a-f]{4})\b/i.exec(body)
-  return match ? match[1].toLowerCase() : null
-}
-
-/**
- * Redeem a code for the fingerprint it authorises, marking it consumed so it
- * cannot be replayed. Returns null if the code is unknown, expired or already
- * used — all of which are treated identically on purpose.
- */
-export async function consumeApproval(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  supabase: any,
-  code: string
-): Promise<PendingAction | null> {
-  const { data, error } = await supabase
-    .from('assistant_pending_actions')
-    .select('id, fingerprint, code, tool_name, description')
-    .eq('code', code)
-    .is('consumed_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .order('created_at', { ascending: false })
-    .limit(1)
-
-  if (error) {
-    console.error('[approvals] lookup failed:', error.message)
-    return null
-  }
-  const row = (data ?? [])[0]
-  if (!row) return null
-
-  // Consume before returning, so a repeated message cannot run it twice even
-  // if the tool call itself later fails.
-  const { error: consumeError } = await supabase
-    .from('assistant_pending_actions')
-    .update({ consumed_at: new Date().toISOString() })
-    .eq('id', row.id)
-    .is('consumed_at', null)
-
-  if (consumeError) {
-    console.error('[approvals] could not consume:', consumeError.message)
-    return null
-  }
-
-  return {
-    fingerprint: row.fingerprint,
-    code: row.code,
-    toolName: row.tool_name,
-    description: row.description,
   }
 }

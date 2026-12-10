@@ -52,8 +52,12 @@ export default function FilterTabs({
           options={options}
         />
       </div>
-      {/* Desktop: underline tabs */}
-      <div className="hidden sm:flex page-tabs" style={{ marginBottom: 0 }}>
+      {/* Desktop: underline tabs. The hiding lives on a wrapper: .page-tabs
+          sets display itself, and an unlayered rule in globals.css beats a
+          Tailwind utility, so "hidden" on the same element did nothing and
+          phones showed the dropdown AND the tabs. */}
+      <div className="hidden sm:block">
+      <div className="page-tabs" style={{ marginBottom: 0 }}>
         {options.map((o) => {
           const active = o.value === optimistic
           return (
@@ -67,6 +71,7 @@ export default function FilterTabs({
             </button>
           )
         })}
+      </div>
       </div>
     </div>
   )

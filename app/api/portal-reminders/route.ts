@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { createAdminClient } from '@/lib/supabase-admin'
 import { sendDeliveryReminderEmail, sendProposalFollowUpEmail, sendContractFollowUpEmail, sendShootPlanningReminderEmail } from '@/lib/email'
 import { secretMatches, hasCronBearer } from '@/lib/secure-compare'
+import { APP_URL } from '@/lib/app-config'
 
 // Daily follow-ups (vercel.json, 22:00 UTC, mid-morning in New Zealand) for
 // anything a client has been sent and not answered:
@@ -29,13 +30,11 @@ const SHOOT_FIRST_DAY = 5
 const SHOOT_LAST_DAY = 26
 const SHOOT_COOLDOWN_DAYS = 7
 const SHOOT_LOOKAHEAD_DAYS = 21
-const BASE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://dashboard.tuimedia.nz'
 
 function getServiceClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) throw new Error('Supabase service role credentials missing')
-  return createClient(url, key)
+  const client = createAdminClient()
+  if (!client) throw new Error('Supabase service role credentials missing')
+  return client
 }
 
 function isAuthorised(req: NextRequest) {
@@ -95,10 +94,13 @@ export async function GET(req: NextRequest) {
     const what = job?.name ?? p.id
     if (!client?.email) { skipped.push({ kind: 'proposal', what, reason: 'no client email' }); continue }
     if (!due(p.last_reminded_at)) { skipped.push({ kind: 'proposal', what, reason: 'followed up recently' }); continue }
-    await sendProposalFollowUpEmail(client.email, greet(client), job!.name, `${BASE_URL}/proposal/${p.token}`, !!p.viewed_at, client.id, p.job_id)
+    if (!(await sendProposalFollowUpEmail(client.email, greet(client), job!.name, `${APP_URL}/proposal/${p.token}`, !!p.viewed_at, client.id, p.job_id))) { errors.push(`proposal "${what}": email failed`); continue }
     await supabase.from('proposals').update({ last_reminded_at: stamp }).eq('id', p.id)
     sent.push({ kind: 'proposal', what, to: client.email })
   }
+
+  // Only stamp "reminded" once the email actually went: a failed send used to
+  // be stamped too, so a Resend outage quietly pushed every follow-up back.
 
   // ── Contracts ──────────────────────────────────────────────
   for (const d of (contracts.data ?? []) as unknown as { id: string; name: string; content: string; viewed_at: string | null; last_reminded_at: string | null; clients: Client | null }[]) {
@@ -108,7 +110,7 @@ export async function GET(req: NextRequest) {
     const client = d.clients
     if (!client?.email || !client.portal_token) { skipped.push({ kind: 'contract', what: d.name, reason: 'no client email or portal link' }); continue }
     if (!due(d.last_reminded_at)) { skipped.push({ kind: 'contract', what: d.name, reason: 'followed up recently' }); continue }
-    await sendContractFollowUpEmail(client.email, greet(client), d.name, `${BASE_URL}/portal/client/${client.portal_token}`, !!d.viewed_at, client.id)
+    if (!(await sendContractFollowUpEmail(client.email, greet(client), d.name, `${APP_URL}/portal/client/${client.portal_token}`, !!d.viewed_at, client.id))) { errors.push(`contract "${d.name}": email failed`); continue }
     await supabase.from('documents').update({ last_reminded_at: stamp }).eq('id', d.id)
     sent.push({ kind: 'contract', what: d.name, to: client.email })
   }
@@ -130,7 +132,7 @@ export async function GET(req: NextRequest) {
     if (!client?.email || !client.portal_token) { skipped.push({ kind: 'video', what: v.jobName, reason: 'no client email or portal link' }); continue }
     if (!due(v.reminded)) { skipped.push({ kind: 'video', what: v.jobName, reason: 'followed up recently' }); continue }
     const daysSinceViewed = v.viewedAt ? Math.max(1, Math.floor((now - new Date(v.viewedAt).getTime()) / 86400000)) : null
-    await sendDeliveryReminderEmail(client.email, greet(client), v.jobName, `${BASE_URL}/portal/client/${client.portal_token}`, daysSinceViewed, client.id, jobId)
+    if (!(await sendDeliveryReminderEmail(client.email, greet(client), v.jobName, `${APP_URL}/portal/client/${client.portal_token}`, daysSinceViewed, client.id, jobId))) { errors.push(`video "${v.jobName}": email failed`); continue }
     await supabase.from('delivery_files').update({ last_reminded_at: stamp }).in('id', v.ids)
     sent.push({ kind: 'video', what: v.jobName, to: client.email })
   }
@@ -159,7 +161,7 @@ export async function GET(req: NextRequest) {
       if (thisMonth >= (c.shoots_per_month || 1)) { skipped.push({ kind: 'shoot', what, reason: 'shoot already booked this month' }); continue }
       if (dates.some((d) => d > stamp && d < lookahead)) { skipped.push({ kind: 'shoot', what, reason: 'shoot coming up' }); continue }
       if (c.last_shoot_reminded_at && c.last_shoot_reminded_at >= daysAgo(SHOOT_COOLDOWN_DAYS)) { skipped.push({ kind: 'shoot', what, reason: 'followed up recently' }); continue }
-      await sendShootPlanningReminderEmail(c.email, greet(c), monthName, c.id)
+      if (!(await sendShootPlanningReminderEmail(c.email, greet(c), monthName, c.id))) { errors.push(`shoot "${what}": email failed`); continue }
       await supabase.from('clients').update({ last_shoot_reminded_at: stamp }).eq('id', c.id)
       sent.push({ kind: 'shoot', what: `${monthName} shoot`, to: c.email })
     }

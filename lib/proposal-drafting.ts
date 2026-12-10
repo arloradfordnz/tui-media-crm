@@ -7,9 +7,10 @@ import Anthropic from '@anthropic-ai/sdk'
 // drafter writes words only. Output is structured JSON, shaped exactly like
 // the proposals row, so nothing is parsed out of prose.
 
-const MODEL = 'claude-opus-5-5'
+const MODEL = MODEL_BEST
 
 import { brandIdentity, normalizeBrand } from '@/lib/brand'
+import { MODEL_BEST } from '@/lib/ai-models'
 export const PROPOSAL_DRAFTING_BRIEF = `You write proposals for Tui Media, a one-person video production business in Nelson, New Zealand, run by Arlo Radford. A proposal is what a small local business reads to decide whether to say yes. It is shown on a web page with four parts: a cover note, a priced list of services, a "What's included" list, and payment terms, with Accept and Decline buttons underneath.
 
 You are given a complete brief that Arlo has already confirmed. Write from it, exactly. Never invent a deliverable, date, number, platform, inclusion or promise that is not in the brief. Never promise results (views, sales, leads): Tui Media does not guarantee outcomes.

@@ -14,7 +14,7 @@ import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
  */
 
 type RawDeliveryFile = { id: string; file_name: string; original_name: string; file_url: string | null; mime_type: string | null; version_label: string; delivery_status: string; download_enabled: boolean; personal_note: string | null; created_at: string; archived_at: string | null; thumb_ready?: boolean }
-type RawRevision = { id: string; round: number; request: string; status: string; reply: string | null; created_at: string }
+type RawRevision = { id: string; round: number; request: string; status: string; reply: string | null; created_at: string; delivery_file_id: string | null; requested_by: string | null }
 type RawDeliverable = { id: string; title: string; description: string | null; completed: boolean; revision_limit: number | null; revisions_used: number | null; delivery_files: RawDeliveryFile[]; revisions: RawRevision[] | null }
 type RawJob = { id: string; name: string; status: string; job_type: string | null; shoot_date: string | null; deliverables: RawDeliverable[] }
 
@@ -151,6 +151,9 @@ export async function loadPortalData(client: PortalClient) {
           status: r.status,
           reply: r.reply ?? null,
           createdAt: r.created_at,
+          fileId: r.delivery_file_id ?? null,
+          fileName: (d.delivery_files ?? []).find((f) => f.id === r.delivery_file_id)?.original_name ?? null,
+          requestedBy: r.requested_by ?? null,
         })),
         deliveryFiles: await Promise.all((d.delivery_files ?? [])
           .filter((f) => f.delivery_status !== 'uploading')

@@ -823,6 +823,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .table-row:last-child { border-bottom: none; }
 .table-row:hover { background: var(--bg-elevated); }
 
+/* The whole row opens the record. The row's main link (.row-link) stretches
+   an invisible ::after over the row, so it is still one real link (middle
+   click, cmd-click and screen readers all work), and anything else that can
+   be clicked in the row (status badges, the avatar link, buttons) sits above
+   it. */
+.table-row { position: relative; }
+.table-row:has(.row-link) { cursor: pointer; }
+.row-link { position: static; }
+.row-link::after { content: ""; position: absolute; inset: 0; }
+.table-row a:not(.row-link) { position: relative; z-index: 1; }
+.table-row button { position: relative; z-index: 1; }
+
 /* ── Badges ───────────────────────────────────────────────── */
 .badge {
   display: inline-flex;
@@ -1506,6 +1518,17 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .custom-select-option[data-active="true"] { background: var(--bg-base); color: var(--text-primary); }
 .custom-select-option[data-selected="true"] { color: var(--text-primary); font-weight: 600; }
 
+/* Every dropdown (CustomSelect, DatePicker, LocationInput, the quick status
+   and type menus) scrolls with no visible bar, and never sideways: a long
+   option is cut with an ellipsis rather than widening the list. Separate
+   rules, not one selector list, so Lightning CSS cannot fold them into one
+   :is() (see AGENTS.md). */
+.custom-select-menu > div { overflow-x: hidden; scrollbar-width: none; }
+.custom-select-divider { height: 1px; margin: 4px 8px; background: var(--bg-border); }
+.custom-select-menu > div::-webkit-scrollbar { display: none; }
+.custom-select-option > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-select-option > span > span { overflow: hidden; text-overflow: ellipsis; }
+
 /* ── Subtle link (non-primary) ────────────────────────────── */
 .link-subtle {
   color: var(--text-secondary);
@@ -2073,6 +2096,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .record-table td[data-role="primary"] { white-space: normal; }
 }
 
+/* A narrow laptop (1025-1279px) gets the table but not the room for every
+   column: seven columns at ~800px truncated "3 jobs" to "3 j…". Columns
+   marked col-wide-only step aside there. Below 1025px the rows reflow and
+   they come back as facts in the run. */
+@media (min-width: 1025px) and (max-width: 1279px) {
+  .record-table .col-wide-only { display: none; }
+}
+
 /* ── Job row identity ─────────────────────────────────────────
    Client over job, with the avatar as the row's visual anchor. The two lines
    are deliberately different weights AND different colours: the client is the
@@ -2182,6 +2213,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   }
   /* A fact with nothing in it should not leave an orphan dot. */
   .record-table td[data-role="secondary"]:empty { display: none; }
+
+  /* Retainers: "1 / 2" over "up to date" was a little column of its own in
+     the middle of the run. Reflowed it reads as one fact. */
+  .retainer-uptodate { display: inline; }
+  .retainer-uptodate::before { content: " · "; }
+}
+@media (min-width: 1025px) {
+  .retainer-shoots-unit { display: none; }
 }
 
 /* Documents list: the state badge with "Opened 2 days ago" under it. */
@@ -2384,6 +2423,18 @@ td.docs-opened-cell { display: none; }
   transition: color var(--dur-base) ease;
 }
 .section-head-more:hover { color: var(--text-primary); }
+
+/* Small text links (section "Money ↗", "+6 more", "All") are about 20px tall,
+   well under a thumb. An invisible pseudo-element widens what can be tapped
+   without moving any text. */
+a.section-head-meta,
+.section-head-more,
+.page-back,
+.hit-pad { position: relative; }
+a.section-head-meta::after,
+.section-head-more::after,
+.page-back::after,
+.hit-pad::after { content: ""; position: absolute; inset: -12px -10px; }
 .section-head-more:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
 .today-empty {
@@ -2455,6 +2506,26 @@ td.docs-opened-cell { display: none; }
   }
   .attention-body { grid-area: body; }
   .attention-actions { grid-area: action; justify-self: end; }
+}
+
+/* The same stacking whenever the Your week card itself is narrow, not just on
+   a phone. Two columns on a 1100-1300px laptop leave the card about 260px
+   wide, and the three controls beside the sentence crushed it to two or three
+   words a line. */
+.today-week .card-flush { container: week / inline-size; }
+@container week (max-width: 480px) {
+  .attention-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "dot  body"
+      ".    action";
+    align-items: start;
+    gap: 8px 10px;
+  }
+  .attention-dot { grid-area: dot; margin-top: 7px; }
+  .attention-body { grid-area: body; }
+  .attention-actions { grid-area: action; justify-self: start; }
 }
 
 /* ── Portal media band ────────────────────────────────────────
@@ -2927,6 +2998,14 @@ td.docs-opened-cell { display: none; }
   will-change: transform;
   transform: translateY(0) scale(1);
   transition: transform 180ms var(--ease-out), color 180ms ease;
+  /* One line, always. A long label ("Marketing Email (gets approved
+     videos)") wrapped on a phone and its second line sat on top of the
+     value. Lifted, the label is drawn at 0.72, so it may be 1/0.72 as wide
+     before it reaches the same right-hand inset (see the lifted states). */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100% - 3rem);
 }
 
 .field > textarea.field-input + .field-label { top: 1.15rem; }
@@ -2941,18 +3020,21 @@ td.docs-opened-cell { display: none; }
 .field > .field-input:not(:placeholder-shown) + .field-label {
   transform: translateY(-0.55rem) scale(0.72);
   color: var(--accent);
+  max-width: calc((100% - 3rem) / 0.72);
 }
 
 .field > textarea.field-input:focus + .field-label,
 .field > textarea.field-input:not(:placeholder-shown) + .field-label {
   transform: translateY(-0.65rem) scale(0.72);
   color: var(--accent);
+  max-width: calc((100% - 3rem) / 0.72);
 }
 
 /* Pickers show their own value or placeholder, so their label has no resting
    state to sit in. */
 .field:has(.custom-select-trigger) > .field-label {
   transform: translateY(-0.55rem) scale(0.72);
+  max-width: calc((100% - 3rem) / 0.72);
 }
 
 /* The chevron centres on the BOX, not on the padded content area. The float
@@ -3247,10 +3329,14 @@ td.docs-opened-cell { display: none; }
 /* Stacked (no column to match): the header row plus five 37px rows. */
 .tx-slot { position: relative; height: 216px; }
 .tx-abs { position: absolute; inset: 0; overflow: hidden; }
-/* The Finance card's own table already scrolls sideways if it must. On the
+/* The Money page's table scrolls sideways if it must. On the
    dashboard the card is narrower, so the two least useful columns step aside
-   when the CARD (not the viewport) is too narrow for all five. */
+   when the CARD (not the viewport) is too narrow for all five. The Money
+   page's table (.tx-cq) does the same on a phone. */
 .tx-block { container-type: inline-size; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--bg-border); }
+.tx-cq { container-type: inline-size; }
+/* A long Xero reference is cut, not wrapped over three lines. */
+td.tx-col-ref { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 480px) {
   .tx-col-ref, .tx-col-status { display: none; }
 }
@@ -3524,16 +3610,21 @@ td.docs-opened-cell { display: none; }
   /* Record tabs scroll rather than squash. */
   .tab { white-space: nowrap; flex-shrink: 0; }
 
-  /* Your week: the action moves up beside the sentence instead of taking a
-     line of its own under every row, and the whole row is the tap target
-     (the link's ::after covers it), so the visible pill can be compact. */
+  /* Your week: every row carries snooze, done and its action, about 150px of
+     controls. Beside the sentence they left it a column three words wide, so
+     they sit on a line of their own under it, lined up with the text. The
+     whole row is still the tap target (the link's ::after covers it); snooze
+     and done sit above that on z-index. */
   .attention-row {
     position: relative;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "dot body action";
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "dot  body"
+      ".    action";
     gap: 10px;
     padding: 14px 16px;
   }
+  .attention-actions { justify-self: start; }
   .attention-action {
     align-self: center;
     min-height: 0;
@@ -3753,15 +3844,9 @@ textarea.field-input::-webkit-scrollbar-track { margin-block: 14px; }
 .memory-edit-actions { display: flex; gap: 8px; margin-left: auto; }
 .memory-forget { color: var(--danger); }
 .memory-select {
-  height: 40px;
-  max-width: 100%;
-  padding: 0 12px;
-  border: 1px solid var(--bg-border);
-  border-radius: var(--r-pill);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-size: var(--t-sm);
-  font-weight: 600;
+  /* A CustomSelect: just size it. Its trigger carries the field styling. */
+  width: auto;
+  min-width: 170px;
 }
 .memory-row-editing .memory-select { align-self: flex-start; }
 .memory-empty {
@@ -4083,7 +4168,14 @@ textarea.field-input::-webkit-scrollbar-track { margin-block: 14px; }
   overflow: hidden;
   min-width: 0;
 }
-.main-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; min-width: 0; }
+.main-scroll {
+  flex: 1; overflow-y: auto; overflow-x: hidden; min-width: 0;
+  /* Next scrolls a new page's first element into view on navigation. Without
+     this it lines that element up with the very top edge, so record pages
+     opened with the page padding and the back link cut off. Matches the top
+     padding of .page-shell-inner. */
+  scroll-padding-top: clamp(28px, 4vh, 44px);
+}
 .mobile-top-bar,
 .sidebar-close,
 .pull-refresh,
@@ -4282,94 +4374,11 @@ html:has(.dash-root) {
   .drawer-panel { height: var(--app-h, 100dvh); }
 }
 
-/* ── Icon micro-animations ────────────────────────────────────
-   Every icon is a lucide <svg class="lucide lucide-name">, so this is done
-   once here rather than per component. Under a finger or a click the icon
-   dips and springs back; under a mouse it does one small move that says what
-   it is for (a cog turns, an arrow travels, a bin rattles). One rule per
-   selector on purpose: Lightning CSS folds a list into :is() and lifts the
-   specificity of every member (see AGENTS.md). */
-@media (prefers-reduced-motion: no-preference) {
-  svg.lucide {
-    transform-origin: center;
-    transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-
-  a:active svg.lucide { transform: scale(0.84); transition-duration: 90ms; }
-  button:active svg.lucide { transform: scale(0.84); transition-duration: 90ms; }
-
-  @media (hover: hover) and (pointer: fine) {
-    a:hover svg.lucide { transform: scale(1.1); }
-    button:hover svg.lucide { transform: scale(1.1); }
-
-    a:hover svg.lucide-settings { transform: rotate(60deg); }
-    button:hover svg.lucide-settings { transform: rotate(60deg); }
-    button:hover svg.lucide-plus { transform: rotate(90deg); }
-    a:hover svg.lucide-plus { transform: rotate(90deg); }
-    button:hover svg.lucide-x { transform: rotate(90deg); }
-    button:hover svg.lucide-refresh-cw { transform: rotate(120deg); }
-    button:hover svg.lucide-rotate-cw { transform: rotate(120deg); }
-    button:hover svg.lucide-rotate-ccw { transform: rotate(-120deg); }
-    button:hover svg.lucide-repeat { transform: rotate(180deg); }
-    a:hover svg.lucide-repeat { transform: rotate(180deg); }
-
-    a:hover svg.lucide-arrow-up-right { transform: translate(2px, -2px); }
-    button:hover svg.lucide-arrow-up-right { transform: translate(2px, -2px); }
-    a:hover svg.lucide-external-link { transform: translate(1px, -1px) scale(1.08); }
-    a:hover svg.lucide-arrow-left { transform: translateX(-3px); }
-    button:hover svg.lucide-arrow-left { transform: translateX(-3px); }
-    a:hover svg.lucide-arrow-right { transform: translateX(3px); }
-    button:hover svg.lucide-arrow-right { transform: translateX(3px); }
-    a:hover svg.lucide-chevron-right { transform: translateX(2px); }
-    button:hover svg.lucide-chevron-right { transform: translateX(2px); }
-    button:hover svg.lucide-chevron-left { transform: translateX(-2px); }
-    button:hover svg.lucide-arrow-up { transform: translateY(-2px); }
-    button:hover svg.lucide-send { transform: translate(2px, -2px); }
-    a:hover svg.lucide-download { transform: translateY(2px); }
-    button:hover svg.lucide-download { transform: translateY(2px); }
-    button:hover svg.lucide-upload { transform: translateY(-2px); }
-    button:hover svg.lucide-log-out { transform: translateX(2px); }
-
-    button:hover svg.lucide-trash-2 { animation: iconWiggle 420ms ease; }
-    button:hover svg.lucide-bot { animation: iconWiggle 520ms ease; }
-    a:hover svg.lucide-bot { animation: iconWiggle 520ms ease; }
-    a:hover svg.lucide-calendar { animation: iconNod 420ms ease; }
-    a:hover svg.lucide-briefcase { animation: iconNod 420ms ease; }
-    a:hover svg.lucide-users { animation: iconNod 420ms ease; }
-    a:hover svg.lucide-file-text { animation: iconNod 420ms ease; }
-    a:hover svg.lucide-chart-column { animation: iconNod 420ms ease; }
-    a:hover svg.lucide-circle-dollar-sign { animation: iconSpinY 520ms ease; }
-    a:hover svg.lucide-house { animation: iconNod 420ms ease; }
-    button:hover svg.lucide-check { animation: iconPop 360ms ease; }
-    button:hover svg.lucide-copy { animation: iconPop 360ms ease; }
-    button:hover svg.lucide-pencil { animation: iconWiggle 420ms ease; }
-    button:hover svg.lucide-menu { transform: scaleX(1.18); }
-  }
-
-  /* The drawer's rows arrive just behind the panel. */
-  @media (max-width: 768px) {
-    .sidebar-panel-open .nav-item { animation: navRowIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-    .sidebar-panel-open .nav-item:active .nav-item-icon { transform: scale(0.84); }
-  }
-}
-@keyframes iconWiggle {
-  0%, 100% { transform: rotate(0); }
-  25% { transform: rotate(-12deg); }
-  60% { transform: rotate(10deg); }
-  85% { transform: rotate(-4deg); }
-}
-@keyframes iconNod {
-  0%, 100% { transform: translateY(0); }
-  40% { transform: translateY(-3px); }
-  70% { transform: translateY(1px); }
-}
-@keyframes iconPop {
-  0%, 100% { transform: scale(1); }
-  45% { transform: scale(1.28); }
-}
-@keyframes iconSpinY {
-  from { transform: rotateY(0); }
-  to { transform: rotateY(360deg); }
+/* Icons hold still. They used to spring, rotate, wiggle and nod on hover and
+   press, which read as jumpy rather than lively, so that whole block is gone.
+   The drawer's rows still slide in just behind the panel. */
+@media (prefers-reduced-motion: no-preference) and (max-width: 768px) {
+  .sidebar-panel-open .nav-item { animation: navRowIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 }
 @keyframes navRowIn {
   from { opacity: 0; transform: translateX(-14px); }
@@ -4389,47 +4398,6 @@ html:has(.dash-root) {
 @media (pointer: coarse) {
   .page-tabs { touch-action: pan-x; }
   .page-tabs-scroll { touch-action: pan-x; }
-}
-
-/* ── Leads board (/dashboard/leads) ─────────────────────────────────────────
-   Same row rhythm as Your week: one line that matters, muted lines under it,
-   actions on the right, wrapping under the text on a phone. */
-.lead-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--bg-border);
-}
-.lead-list > .lead-row:last-child, .lead-more > .lead-row:last-child { border-bottom: none; }
-.lead-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.lead-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--t-md); font-weight: 500; color: var(--text-primary); }
-.lead-title a:hover { text-decoration: underline; }
-.lead-sub { font-size: var(--t-xs); color: var(--text-tertiary); overflow-wrap: anywhere; }
-.lead-actions-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: 0 1 auto; max-width: 420px; }
-.lead-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
-.lead-actions .btn-ghost, .lead-actions .btn-secondary { gap: 6px; }
-.lead-draft {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--r-md, 10px);
-  background: var(--bg-elevated);
-}
-.lead-draft-text { white-space: pre-wrap; font-size: var(--t-sm); color: var(--text-secondary, var(--text-primary)); }
-.lead-error { font-size: var(--t-xs); color: var(--danger); }
-.lead-more { border-top: 1px solid var(--bg-border); }
-.lead-more > summary { list-style: none; display: block; padding: 10px 18px; cursor: pointer; }
-.lead-more > summary::-webkit-details-marker { display: none; }
-.lead-more[open] > summary { border-bottom: 1px solid var(--bg-border); }
-.lead-collapsed { list-style: none; cursor: pointer; }
-.lead-collapsed::-webkit-details-marker { display: none; }
-@media (max-width: 768px) {
-  .lead-row { flex-direction: column; gap: 10px; padding: 14px 16px; }
-  .lead-actions-wrap { align-items: stretch; max-width: none; width: 100%; }
-  .lead-actions { justify-content: flex-start; }
 }
 
 /* ── Shoot pack (/dashboard/shoots/[id]) ─────────────────────────────────── */
@@ -4459,3 +4427,89 @@ html:has(.dash-root) {
   .job-location-date { flex: 1; width: auto; }
   .job-location-km { width: auto; }
 }
+
+/* ── Revisions: which file a request is about ─────────────────────────── */
+.revision-about {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 4px;
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+.revision-about .revision-by { white-space: nowrap; }
+
+/* File picker, request and button on one line; the request takes the room
+   and the row wraps on a phone. */
+.revision-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.revision-add-file { flex: 0 1 260px; min-width: 0; }
+.revision-add-text { flex: 1 1 220px; min-width: 0; }
+@media (max-width: 640px) {
+  .revision-add-file,
+  .revision-add-text { flex-basis: 100%; }
+  .revision-add > button { width: 100%; }
+}
+
+/* ── Number inputs ─────────────────────────────────────────────────────── */
+/* No browser spin buttons anywhere: they are the operating system's, not the
+   app's. Money fields are typed; small counts use components/NumberStepper. */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--bg-border);
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+}
+.stepper:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.stepper-input {
+  min-width: 2ch;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.stepper-arrows { display: flex; flex-direction: column; justify-content: center; }
+.stepper-btn {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 13px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.stepper-btn:hover:not(:disabled) { background: var(--bg-base); color: var(--text-primary); }
+.stepper-btn:disabled { opacity: 0.35; cursor: default; }
+
+/* ── Portal people (client record) ─────────────────────────────────────── */
+.portal-people { display: flex; flex-direction: column; gap: 6px; }
+.portal-person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.portal-person-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

@@ -1,11 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { MODEL_SMART } from '@/lib/ai-models'
 
 // Rewrites one highlighted section of a document, for the "Revise with Tui" box
 // on the document page. Same model and effort as the contract quick edit
 // (lib/contract-drafting.ts): a cheap, quick call that returns only the new
 // section, so the rest of the document cannot change.
 
-const MODEL = 'claude-sonnet-5-5'
+const MODEL = MODEL_SMART
 
 const BRIEF = `You revise one highlighted section of a Tui Media document (usually a services agreement under New Zealand law, sometimes a quote, call sheet or brief). You are given the whole document for context, with the section marked, and what Arlo wants changed.
 
