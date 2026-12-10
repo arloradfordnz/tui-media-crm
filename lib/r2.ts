@@ -45,13 +45,17 @@ export async function signedDownloadUrl(key: string, expiresInSeconds = 60 * 60 
 // The HTML `download` attribute is ignored for cross-origin links, so we need
 // the header on the response itself.
 export async function signedDownloadUrlAttachment(key: string, filename?: string, expiresInSeconds = 60 * 60 * 24 * 7) {
-  const safe = (filename || key.split('/').pop() || 'download').replace(/"/g, '')
+  const name = (filename || key.split('/').pop() || 'download').replace(/["\\\r\n]/g, '')
+  // A plain-ASCII filename for older browsers, plus filename* (RFC 6266) so
+  // names with macrons or dashes ("Ōtautahi — Final.mp4") save as written
+  // instead of garbled. The bytes are the stored object, untouched.
+  const ascii = name.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').trim() || 'download'
   return getSignedUrl(
     r2,
     new GetObjectCommand({
       Bucket: R2_BUCKET,
       Key: key,
-      ResponseContentDisposition: `attachment; filename="${safe}"`,
+      ResponseContentDisposition: `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
     }),
     { expiresIn: expiresInSeconds }
   )

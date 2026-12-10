@@ -675,7 +675,7 @@ export default function JobRecord({ job }: { job: JobData }) {
                               </div>
                             </div>
                           </div>
-                          <a href={f.fileUrl} download={f.originalName} className="btn-icon" title="Download">
+                          <a href={`/api/deliverables/download?id=${f.id}`} className="btn-icon" title="Download">
                             <Download className="w-4 h-4" />
                           </a>
                         </div>
