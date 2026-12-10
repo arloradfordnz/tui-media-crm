@@ -210,4 +210,5 @@
 // 3.57.6 — The marketing email now also goes out when a client approves a photo set with Approve all: one email per set, linking to a page of the approved photos to download. A single approved photo or file gets the right wording instead of "Download the video".
 // 3.57.7 — Portal photo previews actually load: tiles pointed at previews that had not been made yet, and the page is server-rendered, so the broken image happened before the fallback could react and every tile stayed a broken icon with its filename printed over it. A thumb_ready flag now sends unmade previews straight to the route that makes them, tiles recover from errors that happen before the page wakes up, and the filename text is gone. Videos show their first frame before playing.
 // 3.58.0 — Portal photo sets: tapping a photo opens it full size again (the viewer was positioned inside the card, whose contain: layout trapped it above the screen; it now renders on the page body). Download all, and Select to tick the photos to download.
-export const APP_VERSION = '3.58.0'
+// 3.58.1 — Revisions on a job are grouped under the video they're for, adding one lets you pick the video, and the Monday briefing names the video too.
+export const APP_VERSION = '3.58.1'

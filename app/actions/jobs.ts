@@ -306,20 +306,31 @@ export async function toggleTask(taskId: string, completed: boolean) {
 export async function addRevision(prevState: { error?: string } | undefined, formData: FormData) {
   const jobId = formData.get('jobId') as string
   const request = formData.get('request') as string
+  const deliverableId = (formData.get('deliverableId') as string | null) || null
 
   if (!request) return { error: 'Please describe the changes requested.' }
 
   const supabase = await createServerSupabaseClient()
-  const { data: job } = await supabase.from('jobs').select('revisions_used, client_id, name').eq('id', jobId).single()
+  const [{ data: job }, { data: deliverable }] = await Promise.all([
+    supabase.from('jobs').select('revisions_used, client_id, name').eq('id', jobId).single(),
+    deliverableId
+      ? supabase.from('deliverables').select('id, title, revisions_used').eq('id', deliverableId).eq('job_id', jobId).single()
+      : Promise.resolve({ data: null }),
+  ])
   if (!job) return { error: 'Job not found.' }
 
-  const round = job.revisions_used + 1
+  // Tied to a video, the round counts that video's rounds, the same as a
+  // request from the portal. Either way the job's own tally still goes up.
+  const jobUsed = job.revisions_used + 1
+  const round = deliverable ? (deliverable.revisions_used ?? 0) + 1 : jobUsed
+  const label = deliverable ? `"${deliverable.title}" round ${round}` : `Revision round ${round}`
 
   await Promise.all([
-    supabase.from('revisions').insert({ job_id: jobId, round, request }),
-    supabase.from('jobs').update({ revisions_used: round }).eq('id', jobId),
-    supabase.from('activities').insert({ action: 'revision_requested', details: `Revision round ${round} requested`, job_id: jobId, client_id: job.client_id }),
-    supabase.from('notifications').insert({ title: 'Revision Requested', message: `Round ${round} for "${job.name}"`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
+    supabase.from('revisions').insert({ job_id: jobId, deliverable_id: deliverable?.id ?? null, round, request }),
+    supabase.from('jobs').update({ revisions_used: jobUsed }).eq('id', jobId),
+    deliverable ? supabase.from('deliverables').update({ revisions_used: round }).eq('id', deliverable.id) : Promise.resolve(),
+    supabase.from('activities').insert({ action: 'revision_requested', details: `${label} requested`, job_id: jobId, client_id: job.client_id }),
+    supabase.from('notifications').insert({ title: 'Revision Requested', message: `${deliverable ? `"${deliverable.title}" round ${round}` : `Round ${round}`} for "${job.name}"`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
   ])
 
   revalidatePath(`/dashboard/jobs/${jobId}`)

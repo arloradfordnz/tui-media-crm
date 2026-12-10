@@ -627,7 +627,7 @@ export async function sendWelcomeEmail(to: string, clientName: string, clientId?
   })
 }
 
-type BriefingRevision = { round: number; request: string; jobName: string | null; clientName: string | null }
+type BriefingRevision = { round: number; request: string; jobName: string | null; clientName: string | null; videoTitle?: string | null }
 type BriefingShoot = { title: string; date: string; jobName: string | null }
 
 type XeroSummaryData = {
@@ -826,7 +826,7 @@ export function renderWeeklyBriefing(data: WeeklyBriefingData): { subject: strin
         const job = r.jobName ? `<span style="color:${C.ink};font-size:14px;font-weight:600;">${esc(r.jobName)}</span>` : ''
         const preview = r.request.length > 120 ? r.request.slice(0, 120) + '…' : r.request
         return `<div style="margin:0 0 16px;">
-          <p style="margin:0 0 5px;">${job}${who ? ' &middot; ' : ''}${who} <span style="color:${C.faint};font-size:12px;">Round ${r.round}</span></p>
+          <p style="margin:0 0 5px;">${job}${who ? ' &middot; ' : ''}${who} <span style="color:${C.faint};font-size:12px;">${r.videoTitle ? `${esc(r.videoTitle)}, round ${r.round}` : `Round ${r.round}`}</span></p>
           <p style="color:${C.muted};font-size:13px;line-height:1.55;margin:0;">${esc(preview)}</p>
         </div>`
       }).join(''))

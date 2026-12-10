@@ -116,8 +116,12 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         personalNote: f.personal_note,
       })),
     })),
+    // Rounds count per video, so "Round 1" alone says nothing when a job has
+    // three videos. Carry the video's title so the record can say which.
     revisions: (revisions ?? []).map((r) => ({
       id: r.id,
+      deliverableId: (r.deliverable_id as string | null) ?? null,
+      videoTitle: (deliverables ?? []).find((d) => d.id === r.deliverable_id)?.title ?? null,
       round: r.round,
       request: r.request,
       status: r.status,

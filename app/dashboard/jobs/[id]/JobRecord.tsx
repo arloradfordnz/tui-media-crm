@@ -110,7 +110,7 @@ type JobData = {
   client: { id: string; name: string }
   tasks: Task[]
   deliverables: { id: string; title: string; description: string | null; completed: boolean; deliveryFiles: { id: string; originalName: string; versionLabel: string; deliveryStatus: string; createdAt: string; fileUrl: string; personalNote: string | null }[] }[]
-  revisions: { id: string; round: number; request: string; status: string; reply: string | null; createdAt: string }[]
+  revisions: RevisionData[]
   proposals: { id: string; status: string; token: string; totalValue: number; priceLabel: string | null; sentAt: string | null; respondedAt: string | null; createdAt: string }[]
   activities: { id: string; action: string; details: string | null; createdAt: string }[]
   timeEntries: TimeEntry[]
@@ -733,13 +733,30 @@ export default function JobRecord({ job }: { job: JobData }) {
               </span>
             </div>
           </div>
-          {job.revisions.map((r) => (
-            <RevisionItem key={r.id} revision={r} jobId={job.id} focused={r.id === focusRevision} />
+          {groupRevisionsByVideo(job.revisions).map((g) => (
+            <div key={g.key} className="mb-4 last:mb-0">
+              {g.title && (
+                <div className="flex items-center gap-2 mb-2">
+                  <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-tertiary)' }} />
+                  <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{g.title}</span>
+                  <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>{g.items.length} round{g.items.length !== 1 ? 's' : ''}</span>
+                </div>
+              )}
+              {g.items.map((r) => (
+                <RevisionItem key={r.id} revision={r} jobId={job.id} focused={r.id === focusRevision} />
+              ))}
+            </div>
           ))}
           {job.revisionsUsed < revisionLimit && (
-            <form action={revAction} className="mt-4 flex gap-3">
+            <form action={revAction} className="mt-4 flex gap-3 flex-wrap">
               <input type="hidden" name="jobId" value={job.id} />
-              <input name="request" placeholder="Describe revision request..." className="field-input flex-1" />
+              {job.deliverables.length > 0 && (
+                <select name="deliverableId" className="field-input" style={{ width: 'auto', maxWidth: '220px' }} defaultValue={job.deliverables.length === 1 ? job.deliverables[0].id : ''}>
+                  <option value="">Whole job</option>
+                  {job.deliverables.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                </select>
+              )}
+              <input name="request" placeholder="Describe revision request..." className="field-input flex-1" style={{ minWidth: '180px' }} />
               <button type="submit" disabled={revPending} className="btn-secondary">{revPending ? '...' : 'Add Revision'}</button>
             </form>
           )}
@@ -821,7 +838,27 @@ export default function JobRecord({ job }: { job: JobData }) {
   )
 }
 
-type RevisionData = { id: string; round: number; request: string; status: string; reply: string | null; createdAt: string }
+type RevisionData = { id: string; deliverableId: string | null; videoTitle: string | null; round: number; request: string; status: string; reply: string | null; createdAt: string }
+
+// One section per video, in the order the first request for it came in.
+// Revisions logged before they were tied to a video sit under "Whole job".
+// A job with no video-linked revisions shows a flat list, no headings.
+function groupRevisionsByVideo(revisions: RevisionData[]) {
+  const anyLinked = revisions.some((r) => r.deliverableId)
+  if (!anyLinked) return [{ key: 'all', title: null as string | null, items: revisions }]
+  const groups = new Map<string, { key: string; title: string | null; items: RevisionData[]; first: string }>()
+  for (const r of revisions) {
+    const key = r.deliverableId ?? 'job'
+    const title = r.deliverableId ? (r.videoTitle ?? 'Deleted video') : 'Whole job'
+    const g = groups.get(key) ?? { key, title, items: [], first: r.createdAt }
+    g.items.push(r)
+    if (r.createdAt < g.first) g.first = r.createdAt
+    groups.set(key, g)
+  }
+  return [...groups.values()]
+    .sort((a, b) => a.first.localeCompare(b.first))
+    .map((g) => ({ ...g, items: g.items.sort((a, b) => a.round - b.round || a.createdAt.localeCompare(b.createdAt)) }))
+}
 
 function RevisionItem({ revision, jobId, focused = false }: { revision: RevisionData; jobId: string; focused?: boolean }) {
   const rowRef = useRef<HTMLDivElement>(null)

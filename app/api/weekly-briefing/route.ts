@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
     supabase.from('clients').select('id').eq('status', 'lead'),
     // Pending revisions — revisions on jobs still in 'editing' status
     supabase.from('revisions')
-      .select('round, request, created_at, jobs(name, status, clients(name))')
+      .select('round, request, created_at, jobs(name, status, clients(name)), deliverables(title)')
       .eq('status', 'pending')
       .order('created_at', { ascending: false })
       .limit(10),
@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
     request: string
     created_at: string
     jobs: { name: string; status: string; clients: { name: string } | null } | null
+    deliverables: { title: string } | null
   }
   const pendingRevisions = ((pendingRevisionsRes.data ?? []) as unknown) as PendingRevision[]
 
@@ -185,6 +186,7 @@ export async function GET(req: NextRequest) {
       request: r.request,
       jobName: (r.jobs as unknown as { name: string } | null)?.name ?? null,
       clientName: (r.jobs as unknown as { clients: { name: string } | null } | null)?.clients?.name ?? null,
+      videoTitle: r.deliverables?.title ?? null,
     })),
     aiSummary,
   })
