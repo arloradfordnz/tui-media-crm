@@ -89,7 +89,6 @@ export async function updateClient(prevState: { error?: string } | undefined, fo
   const contactPerson = formData.get('contactPerson') as string
   const email = formData.get('email') as string
   const phone = formData.get('phone') as string
-  const marketingEmail = formData.get('marketingEmail') as string
   const location = formData.get('location') as string
   const leadSource = formData.get('leadSource') as string
   const firstContact = formData.get('firstContact') as string
@@ -131,7 +130,6 @@ export async function updateClient(prevState: { error?: string } | undefined, fo
     contact_person: contactPerson || null,
     email: email || null,
     phone: phone || null,
-    marketing_email: marketingEmail?.trim() || null,
     location: location || null,
     lead_source: leadSource || null,
     first_contact: firstContact ? new Date(firstContact).toISOString() : null,

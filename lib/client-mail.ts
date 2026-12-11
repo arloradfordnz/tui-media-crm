@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { fetchInboxForClientSync, type InboxMessage } from './mail'
 import { MODEL_FAST } from '@/lib/ai-models'
+import { portalPeopleEmails } from '@/lib/portal-people-emails'
 
 // Mail from a client, attached to that client, in one tailored line.
 //
@@ -38,7 +39,7 @@ const PERSONAL_DOMAINS = new Set([
   'icloud.com', 'me.com', 'xtra.co.nz', 'slingshot.co.nz', 'orcon.net.nz', 'proton.me', 'protonmail.com',
 ])
 
-type ClientRow = { id: string; name: string; email: string | null; marketing_email: string | null }
+type ClientRow = { id: string; name: string; email: string | null; others?: string[] }
 
 const domainOf = (addr: string) => addr.split('@')[1] ?? ''
 
@@ -49,7 +50,7 @@ function buildMatcher(clients: ClientRow[]) {
   const byAddress = new Map<string, ClientRow>()
   const byDomain = new Map<string, ClientRow | null>()
   for (const c of clients) {
-    for (const raw of [c.email, c.marketing_email]) {
+    for (const raw of [c.email, ...(c.others ?? [])]) {
       const addr = raw?.trim().toLowerCase()
       if (!addr || !addr.includes('@')) continue
       byAddress.set(addr, c)
@@ -128,11 +129,14 @@ export async function syncClientMail(supabase: Supa, opts: { force?: boolean } =
   // Gmail read is running does not start a second one.
   await supabase.from('kv_cache').upsert({ key: THROTTLE_KEY, value: {}, updated_at: new Date().toISOString() })
 
-  const [clientsRes, knownRes] = await Promise.all([
-    supabase.from('clients').select('id, name, email, marketing_email'),
+  const [clientsRes, knownRes, people] = await Promise.all([
+    supabase.from('clients').select('id, name, email'),
     supabase.from('client_emails').select('message_id'),
+    // The other people in each client's portal: mail from them is that
+    // client's mail too.
+    portalPeopleEmails(supabase),
   ])
-  const clients = (clientsRes.data ?? []) as ClientRow[]
+  const clients = ((clientsRes.data ?? []) as ClientRow[]).map((c) => ({ ...c, others: people.get(c.id) ?? [] }))
   const known = new Set<string>((knownRes.data ?? []).map((r: { message_id: string }) => r.message_id))
   const matchClient = buildMatcher(clients)
 

@@ -321,7 +321,6 @@ export const TOOLS: Anthropic.Tool[] = [
         notes: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
         first_contact: { type: 'string', description: 'Date of first contact, YYYY-MM-DD. Use the date of their earliest email or enquiry when you can see it (read_emails with their name or address). Only change an existing date if you have an earlier one.' },
-        marketing_email: { type: 'string', description: 'Where approved videos are sent, if different from the main email (e.g. their marketing person).' },
         monthly_retainer: { type: 'number', description: 'Monthly retainer fee in NZD, excluding GST. 0 or null for none.' },
         shoots_per_month: { type: 'number' },
         videos_per_month: { type: 'number' },
@@ -1454,7 +1453,7 @@ export async function executeTool(
         updates.first_contact = d ? new Date(d).toISOString() : null
       }
       if (input.brand !== undefined) updates.brand = normalizeBrand(input.brand as string)
-      for (const k of ['marketing_email', 'industry', 'sells', 'interest', 'timeline', 'decision_maker', 'capacity'] as const) {
+      for (const k of ['industry', 'sells', 'interest', 'timeline', 'decision_maker', 'capacity'] as const) {
         if (input[k] !== undefined) updates[k] = (input[k] as string) || null
       }
       for (const k of ['monthly_retainer', 'shoots_per_month', 'videos_per_month'] as const) {

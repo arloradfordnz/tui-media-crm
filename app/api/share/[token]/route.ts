@@ -3,8 +3,9 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrlAttachment } from '@/lib/r2'
 import { isPhotoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 
-// The download link emailed to a client's marketing person when a cut is
-// approved. Public: the share_token is the auth, and it opens that one file
+// A file's public download link. Approved videos used to be emailed to a
+// client's marketing contact with one of these; that feature is gone, but
+// links already sent keep working. Public: the share_token is the auth, and it opens that one file
 // and nothing else — not the portal, not the other deliveries.
 //
 // Presigned R2 URLs expire after seven days, so the email can't carry one.

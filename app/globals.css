@@ -2998,9 +2998,8 @@ a.section-head-meta::after,
   will-change: transform;
   transform: translateY(0) scale(1);
   transition: transform 180ms var(--ease-out), color 180ms ease;
-  /* One line, always. A long label ("Marketing Email (gets approved
-     videos)") wrapped on a phone and its second line sat on top of the
-     value. Lifted, the label is drawn at 0.72, so it may be 1/0.72 as wide
+  /* One line, always. A long label wrapped on a phone and its second line
+     sat on top of the value. Lifted, the label is drawn at 0.72, so it may be 1/0.72 as wide
      before it reaches the same right-hand inset (see the lifted states). */
   white-space: nowrap;
   overflow: hidden;
@@ -4502,6 +4501,24 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
 .stepper-btn:disabled { opacity: 0.35; cursor: default; }
 
 /* ── Portal people (client record) ─────────────────────────────────────── */
+.portal-people-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.portal-people-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.portal-people-add {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--bg-border);
+}
 .portal-people { display: flex; flex-direction: column; gap: 6px; }
 .portal-person {
   display: flex;

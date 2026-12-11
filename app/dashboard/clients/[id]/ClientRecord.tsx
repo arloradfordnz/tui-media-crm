@@ -31,7 +31,6 @@ type ClientData = {
   contactPerson: string | null
   email: string | null
   phone: string | null
-  marketingEmail: string | null
   location: string | null
   leadSource: string | null
   firstContact: string | null
@@ -340,11 +339,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
             <Field label="Phone">
               <input name="phone" defaultValue={client.phone || ''} className="field-input" />
       </Field>
-            {/* Whoever posts their videos, when that isn't the person who approves
-                them. An approval in the portal emails this address the file. */}
-            <Field label="Marketing Email (gets approved videos)">
-              <input name="marketingEmail" type="email" defaultValue={client.marketingEmail || ''} className="field-input" />
-      </Field>
+            <PortalPeople clientId={client.id} clientName={client.name} people={client.portalPeople} />
             <Field label="Location">
               <input name="location" defaultValue={client.location || ''} className="field-input" />
       </Field>
@@ -531,7 +526,6 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
             <button type="submit" disabled={pending} className="btn-primary">{pending ? 'Saving...' : 'Save Changes'}</button>
           </div>
         </form>
-        <PortalPeople clientId={client.id} clientName={client.name} people={client.portalPeople} />
         </>
       )}
 

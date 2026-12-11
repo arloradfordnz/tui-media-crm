@@ -1,5 +1,6 @@
 import { sendGmail, EmailNotConfigured } from '@/lib/gmail-send'
 import { createAdminClient } from '@/lib/supabase-admin'
+import { portalPeopleEmails } from '@/lib/portal-people-emails'
 import { APP_URL, ADMIN_EMAIL } from '@/lib/app-config'
 import { brandIdentity, portalAuthHref, resolveBrand, type BrandIdentity } from '@/lib/brand'
 
@@ -138,6 +139,26 @@ async function lookupBrand(clientId?: string, jobId?: string): Promise<BrandIden
   return TUI
 }
 
+/* Client emails that go to everyone in the client's portal, not only the main
+   contact: the other people added on the client record have the same access,
+   so they hear about the same deliveries, revisions, proposals and documents.
+   Logins and password resets are not here: those belong to one person. */
+const SHARED_WITH_PORTAL_PEOPLE = new Set([
+  'delivery', 'approval', 'revision', 'revision_accepted', 'revision_declined', 'revision_reply',
+  'proposal', 'proposal_accepted', 'proposal_follow_up', 'contract_follow_up',
+  'document_to_client', 'delivery_reminder', 'shoot_reminder',
+])
+
+/** The main contact plus the client's portal people, on one To line. */
+async function withPortalPeople(to: string, type: string, clientId?: string): Promise<string> {
+  if (!clientId || !SHARED_WITH_PORTAL_PEOPLE.has(type)) return to
+  const admin = getLogClient()
+  if (!admin) return to
+  const main = to.trim().toLowerCase()
+  const others = ((await portalPeopleEmails(admin, [clientId])).get(clientId) ?? []).filter((e) => e !== main)
+  return [to, ...others].join(', ')
+}
+
 async function send({
   to,
   subject: subjectIn,
@@ -162,6 +183,7 @@ async function send({
   const id = !branded ? TUI : brand !== undefined ? brandIdentity(brand) : await lookupBrand(clientId, jobId)
   const subject = typeof subjectIn === 'function' ? subjectIn(id) : subjectIn
   const html = typeof htmlIn === 'function' ? htmlIn(id) : htmlIn
+  to = await withPortalPeople(to, type, clientId)
   try {
     await sendGmail({ fromName: id.senderName, to, subject, html })
     await logEmail({ to, subject, type, status: 'sent', clientId, jobId })
@@ -850,39 +872,6 @@ export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName
     ${button(`${APP_URL}/dashboard/jobs`, 'Open the dashboard')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_delivery_approved', clientId, jobId })
-}
-
-// To the client's marketing person, not the client. The one who approves the
-// cut is often not the one who posts it (Sam at Johnson Residential), so the
-// finished file goes straight to whoever does, instead of waiting on a forward.
-export async function sendApprovedVideoToMarketingEmail({
-  to, clientName, approverName, jobName, fileName, shareUrl, kind = 'video', clientId, jobId, brand,
-}: {
-  to: string
-  clientName: string
-  approverName: string | null
-  jobName: string
-  fileName: string
-  shareUrl: string
-  // What was approved, for the button: one video, one photo, a photo set
-  // (shareUrl then opens a page with every photo), or any other file.
-  kind?: 'video' | 'photo' | 'photos' | 'file'
-  clientId?: string
-  jobId?: string
-  brand?: string | null
-}) {
-  const who = approverName ? `${esc(approverName)} at ${esc(clientName)}` : esc(clientName)
-  const subject = `Approved and ready to post — ${jobName}`
-  const plural = kind === 'photos'
-  const label = { video: 'Download the video', photo: 'Download the photo', photos: 'Download the photos', file: 'Download the file' }[kind]
-  const html = (id: BrandIdentity) => wrapFor(id, `
-    ${buildGreeting(undefined, id)}
-    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${who} has just approved <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>. ${plural ? "They're final, so they're" : "It's final, so it's"} ready for you to download and share.</p>
-    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">The link stays live for two months.</p>
-    ${button(shareUrl, label)}
-    ${plainLink(shareUrl)}
-  `)
-  await send({ to, subject, html, type: 'marketing_approved_video', clientId, jobId, brand })
 }
 
 export async function sendAdminRevisionRequestedEmail(clientName: string, jobName: string, round: number, request: string, jobId?: string, clientId?: string, revisionId?: string) {

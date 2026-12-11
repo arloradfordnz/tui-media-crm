@@ -1,11 +1,10 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { sendApprovalConfirmationEmail, sendRevisionRequestEmail, sendAdminDeliveryViewedEmail, sendAdminDeliveryApprovedEmail, sendAdminRevisionRequestedEmail, sendAdminFileDownloadedEmail, sendApprovedVideoToMarketingEmail } from '@/lib/email'
+import { sendApprovalConfirmationEmail, sendRevisionRequestEmail, sendAdminDeliveryViewedEmail, sendAdminDeliveryApprovedEmail, sendAdminRevisionRequestedEmail, sendAdminFileDownloadedEmail } from '@/lib/email'
 import { isAdminViewing } from '@/lib/admin-ip'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { emitAssistantEvent } from '@/lib/tui/events'
-import { APP_URL } from '@/lib/app-config'
 import { getClientSession } from '@/lib/client-auth'
 
 // The client portal is a PUBLIC page authenticated only by the unguessable
@@ -17,9 +16,9 @@ import { getClientSession } from '@/lib/client-auth'
 
 type Admin = NonNullable<ReturnType<typeof createAdminClient>>
 
-async function resolveClient(admin: Admin, portalToken: string): Promise<{ id: string; name: string; email: string | null; contact_person: string | null; marketing_email: string | null } | null> {
+async function resolveClient(admin: Admin, portalToken: string): Promise<{ id: string; name: string; email: string | null; contact_person: string | null } | null> {
   if (!portalToken) return null
-  const { data } = await admin.from('clients').select('id, name, email, contact_person, marketing_email').eq('portal_token', portalToken).single()
+  const { data } = await admin.from('clients').select('id, name, email, contact_person').eq('portal_token', portalToken).single()
   return data ?? null
 }
 
@@ -47,13 +46,6 @@ async function authorizeJob(admin: Admin, jobId: string, clientId: string) {
 type ApprovalFile = { id: string; original_name: string; share_token: string; delivery_status: string; mime_type?: string | null }
 
 const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv)$/i
-const IMAGE_FILE = /\.(jpe?g|png|heic|heif|webp|gif|tiff?)$/i
-
-function fileKind(f: { original_name: string | null; mime_type?: string | null }): 'video' | 'photo' | 'file' {
-  if (f.mime_type?.startsWith('video/') || VIDEO_FILE.test(f.original_name || '')) return 'video'
-  if (f.mime_type?.startsWith('image/') || IMAGE_FILE.test(f.original_name || '')) return 'photo'
-  return 'file'
-}
 
 /**
  * Mark a delivered file approved and tell everyone who needs to know.
@@ -64,7 +56,7 @@ function fileKind(f: { original_name: string | null; mime_type?: string | null }
  */
 async function finishApproval(
   admin: Admin,
-  { client, job, file, jobId, how, alsoIds, label }: {
+  { job, file, jobId, how, alsoIds, label }: {
     client: NonNullable<Awaited<ReturnType<typeof resolveClient>>>
     job: NonNullable<Awaited<ReturnType<typeof authorizeJob>>>
     file: ApprovalFile
@@ -78,7 +70,6 @@ async function finishApproval(
   },
 ) {
   const deliveryFileId = file.id
-  const batch = !!alsoIds?.length
   await admin.from('delivery_files').update({
     delivery_status: 'approved',
     approved_at: new Date().toISOString(),
@@ -95,28 +86,9 @@ async function finishApproval(
 
   const adminViewing = await isAdminViewing()
   if (!adminViewing) {
-    // Only on the first approval: pressing Approve twice should not send the
-    // marketing person the same video twice.
-    const alreadyApproved = file.delivery_status === 'approved'
     await Promise.all([
       clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId) : Promise.resolve(),
       sendAdminDeliveryApprovedEmail(clientRel.name, job.name, fileName, jobId, job.client_id),
-      // One email per approval. A single file links straight to its download;
-      // a photo set links to a page listing every photo in it, so the set is
-      // one email, not one per photo.
-      client.marketing_email && !alreadyApproved
-        ? sendApprovedVideoToMarketingEmail({
-            to: client.marketing_email,
-            clientName: clientRel.name,
-            approverName: client.contact_person,
-            jobName: job.name,
-            fileName,
-            shareUrl: `${APP_URL}/api/share/${file.share_token}${batch ? '?set=1' : ''}`,
-            kind: batch ? 'photos' : fileKind(file),
-            clientId: job.client_id,
-            jobId,
-          })
-        : Promise.resolve(),
     ])
   }
 

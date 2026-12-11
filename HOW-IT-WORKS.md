@@ -96,8 +96,8 @@ Mail from a client shows up on the dashboard as a line about that client, e.g.
 
 Opening the dashboard triggers `lib/client-mail.ts` after the page has
 rendered (at most once every five minutes). It reads the last 60 inbox
-messages from Gmail, keeps the ones sent from a client's `email` or
-`marketing_email` (or, failing that, a company domain only that client uses —
+messages from Gmail, keeps the ones sent from a client's `email` or one of
+the other people in their portal (or, failing that, a company domain only that client uses —
 never Gmail and friends), and has Haiku write the heading and a two-sentence
 summary for each new one. Only those are stored in `client_emails`; **the body
 is never saved**, and nothing is marked as read. Reply to the client from Gmail
@@ -411,11 +411,12 @@ hearing about it in four hours.
 Signatures record the IP and timestamp, and show them, so the signature is
 defensible rather than decorative.
 
-**Approved videos can go straight to their marketing person.** Put an address
-in **Marketing Email** on the client's Details tab (only Johnson Residential has
-one) and the first time a cut is approved, that person is emailed a download
-link. The link opens that one file, not the portal, and works until the file
-is archived at two months. Leave the field empty and nothing extra is sent.
+**More than one person at a client.** Under the main contact on the client's
+Details tab, **Other people** lists everyone else who can use the portal. The
++ adds one: they get their own login, the same access as the main contact
+(watch, download, approve, ask for changes, sign) and the same emails, all on
+one email with the main contact. Revisions they ask for carry their name.
+Removing someone deletes their login and stops their emails.
 
 ### Which name the client sees
 
