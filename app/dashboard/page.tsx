@@ -63,7 +63,7 @@ export default async function DashboardPage() {
   ])
 
   // Pick up new client mail for the NEXT view of this page. Runs after the
-  // response is flushed — IMAP plus a model call per new email is seconds, and
+  // response is flushed — a Gmail read plus a model call per new email is seconds, and
   // nothing above waits on it — and syncClientMail throttles itself to once
   // per five minutes, so reloading does not re-read the mailbox.
   const admin = createAdminClient()

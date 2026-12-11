@@ -96,12 +96,12 @@ Mail from a client shows up on the dashboard as a line about that client, e.g.
 
 Opening the dashboard triggers `lib/client-mail.ts` after the page has
 rendered (at most once every five minutes). It reads the last 60 inbox
-messages over IMAP, keeps the ones sent from a client's `email` or
+messages from Gmail, keeps the ones sent from a client's `email` or
 `marketing_email` (or, failing that, a company domain only that client uses —
 never Gmail and friends), and has Haiku write the heading and a two-sentence
 summary for each new one. Only those are stored in `client_emails`; **the body
-is never saved**, and nothing is marked as read. Reply to the client from Apple
-Mail and the row leaves Your week on the next sync; anything older than ten
+is never saved**, and nothing is marked as read. Reply to the client from Gmail
+and the row leaves Your week on the next sync; anything older than ten
 days drops off regardless. Thank-yous and FYIs are filed but not shown.
 
 Mail from someone who is not on a client record is ignored. If a client writes
@@ -123,25 +123,32 @@ A job record is four tabs:
 **Booking a shoot now puts it on the calendar.** Setting a shoot date creates a
 calendar event and moving the date moves it. Clearing the date removes it.
 
-**Your iPhone work calendar comes in too.** Paste the Public Calendar link from
-the phone into **Settings → iPhone calendar** and those events appear on the
-calendar page, Today and in Tui, refreshed within about five minutes of you
-opening the CRM or texting Tui. It only reads: edit on the phone, and an event
-deleted on the phone disappears here. They are marked iPhone, can't be deleted
-from the CRM, and are left out of the CRM's own calendar feed so they don't
-come back onto the phone twice. Clearing the link switches it off and removes
-them. Anyone with that link can see the calendar, so use the work one.
+## Google: email and calendar
 
-**And the other way: CRM events go onto the phone's work calendar.** In
-**Settings → Send CRM events to your phone**, enter your Apple ID and an
-app-specific password (made at account.apple.com under Sign-In and Security;
-it can only reach Calendar and can be revoked there), then pick the work
-calendar. Shoots and anything added in the CRM or by Tui are written into it,
-kept in step when they change, and removed when they are deleted, so you only
-need that one calendar and can drop the "Tui Media" subscription. It runs on the
-same five-minute rhythm as the read side. The password is stored where only the
-server can read it and is never shown again. Disconnecting takes everything it
-wrote off the phone. If a sync fails (a revoked password, say) the card says why.
+Everything goes through one Google account, connected in **Settings → Google
+email and calendar** with Google's own sign-in. Setting up the Google Cloud
+side (once) is described at the top of `lib/google.ts`; it needs
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+**Email.** Every email the CRM sends (portal invites, deliveries, revisions,
+proposals, Arlo's own alerts) goes out from that Gmail account, lands in its
+Sent folder, and a client's reply comes straight back to the inbox. Each one
+carries an `X-Tui-CRM` header, so the client-mail sync does not mistake "your
+video is ready" for Arlo answering the client. Tui and Your week read the inbox
+read-only: the CRM asks Google for read access only, so it cannot mark anything
+read, label it or delete it. If Google is not connected, emails are logged as
+failed in `email_logs` with the reason.
+
+**Calendar, both ways.** Pick one Google calendar on the same card.
+Its events appear on the calendar page, Today and in Tui, marked Google, and
+can't be edited or deleted from the CRM (change them in Google). Shoots and
+anything added in the CRM or by Tui are written into that calendar, kept in
+step when they change, and removed when they are deleted. It all runs at most
+every five minutes, after a dashboard page has rendered. Disconnecting takes
+everything the CRM wrote back off Google and removes Google's events from the
+CRM. If a sync fails, the card says why. To see it on an iPhone, add the
+Google account under Settings → Calendar → Accounts.
+
 Shoots booked before this shipped need `supabase/backfill_shoot_events.sql` run
 once.
 
@@ -527,9 +534,9 @@ disposable client and role-less accounts:
   you still use, change it** — it was readable until today. The tables can be
   dropped once you are sure nothing in them is needed.
 - **A client account could read and write `app_settings`**, which holds the
-  iCloud calendar settings. Now admin only.
+  calendar settings. Now admin only.
 - **A client account could call the Xero connect/disconnect routes and the
-  iCloud, calendar and settings server actions**, all of which run with the
+  calendar and settings server actions**, all of which run with the
   service role. Those guards now require `role = 'admin'`, and so does
   `getAuthUser()` for every other API route (it used to refuse only clients, so
   an account with no role at all got through).

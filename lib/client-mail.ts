@@ -125,7 +125,7 @@ export async function syncClientMail(supabase: Supa, opts: { force?: boolean } =
     if (data && Date.now() - Date.parse(data.updated_at) < MIN_INTERVAL_MS) return none
   }
   // Stamp before the slow part, so a second dashboard tab opened while the
-  // IMAP read is running does not start a second one.
+  // Gmail read is running does not start a second one.
   await supabase.from('kv_cache').upsert({ key: THROTTLE_KEY, value: {}, updated_at: new Date().toISOString() })
 
   const [clientsRes, knownRes] = await Promise.all([

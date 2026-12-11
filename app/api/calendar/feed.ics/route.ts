@@ -43,7 +43,7 @@ export async function GET(request: NextRequest) {
   const [{ data: events }, { data: jobs }] = await Promise.all([
     // Events mirrored FROM the iPhone are left out: they are already on the
     // phone, and feeding them back would show every one twice.
-    supabase.from('events').select('id, title, event_type, date, start_time, end_time, notes, job_id').or('source.is.null,source.neq.icloud').order('date', { ascending: true }),
+    supabase.from('events').select('id, title, event_type, date, start_time, end_time, notes, job_id').or('source.is.null,source.not.in.(icloud,google)').order('date', { ascending: true }),
     supabase.from('jobs').select('id, name, shoot_date, shoot_location').not('shoot_date', 'is', null),
   ])
 

@@ -251,7 +251,7 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
                 <div className="flex-1">
                   <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{e.title}</p>
                   <div className="flex items-center gap-2 mt-1">
-                    <span className="badge badge-muted">{e.eventType === 'iphone' ? 'iPhone' : e.eventType === 'post' ? 'Instagram' : statusLabel(e.eventType)}</span>
+                    <span className="badge badge-muted">{e.eventType === 'google' ? 'Google' : e.eventType === 'iphone' ? 'iPhone' : e.eventType === 'post' ? 'Instagram' : statusLabel(e.eventType)}</span>
                     {e.startTime && <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{e.startTime}{e.endTime ? ` – ${e.endTime}` : ''}</span>}
                   </div>
                   {e.notes && <p className="text-xs mt-1" style={{ color: 'var(--text-tertiary)' }}>{e.notes}</p>}
@@ -260,7 +260,7 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
                   ) : (
                     <>
                       <LinkChips event={e} />
-                      {e.eventType !== 'iphone' && e.eventType !== 'post' && (
+                      {e.eventType !== 'iphone' && e.eventType !== 'google' && e.eventType !== 'post' && (
                         <button type="button" className="text-xs mt-1.5 inline-flex items-center gap-1" style={{ color: 'var(--text-tertiary)' }} onClick={() => setEditingLinks(e.id)}>
                           <Link2 className="w-3 h-3" /> {e.client || e.job ? 'Change link' : 'Link to a client or job'}
                         </button>
@@ -270,7 +270,7 @@ export default function CalendarView({ events, jobs, clients, month, year, feedT
                 </div>
                 {/* Mirrored from the phone: it would be back on the next sync,
                     so the only real delete is on the phone. */}
-                {e.eventType !== 'iphone' && e.eventType !== 'post' && <button
+                {e.eventType !== 'iphone' && e.eventType !== 'google' && e.eventType !== 'post' && <button
                   onClick={() => setConfirm({
                     title: 'Delete this event?',
                     body: `"${e.title}" comes off the calendar. If it is a shoot mirrored from a job, editing the job is the better move — this removes only the calendar entry.`,

@@ -240,8 +240,8 @@ export const CRM_READ_TABLES = [
   'sms_messages', 'ai_memories', 'assistant_flags', 'business_health_reports',
   'social_posts',
 ]
-// Jobs, events and proposals are left to their own tools, which keep the
-// iCloud calendar, the client portal and the send/accept flow in step. Client
+// Jobs, events and proposals are left to their own tools, which keep
+// Google Calendar, the client portal and the send/accept flow in step. Client
 // deletes go through delete_client, which also removes the portal login.
 // Files are left alone because their rows point at stored uploads.
 export const CRM_WRITE_TABLES = [
@@ -1831,6 +1831,10 @@ export async function executeTool(
     }
 
     case 'delete_event': {
+      // Mirrored from Google Calendar: deleting the copy here would only see
+      // it come back on the next sync.
+      const { data: target } = await supabase.from('events').select('source').eq('id', input.event_id as string).maybeSingle()
+      if (target?.source === 'google') return JSON.stringify({ error: 'That event lives in Google Calendar. Delete it there and it leaves the CRM calendar on the next sync.' })
       const { error } = await supabase.from('events').delete().eq('id', input.event_id as string)
       if (error) return JSON.stringify({ error: dbErrorMessage(error) })
       return JSON.stringify({ success: true })

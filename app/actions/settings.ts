@@ -5,11 +5,8 @@ import { createServerSupabaseClient } from '@/lib/supabase'
 import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
 import { checkPassword } from '@/lib/password-strength'
 import { breachCount } from '@/lib/pwned'
-import { ICLOUD_URL_SETTING, syncIcloudCalendar } from '@/lib/icloud-calendar'
-import {
-  SECRET_USER, SECRET_PASSWORD, SETTING_CALENDAR_URL, SETTING_CALENDAR_NAME, SETTING_CALENDARS,
-  getCaldavConfig, listCalendars, runPushAndRecord,
-} from '@/lib/icloud-push'
+import { disconnectGoogle, getGoogleAccount } from '@/lib/google'
+import { SETTING_CALENDAR_ID, SETTING_CALENDAR_NAME, listGoogleCalendars, syncGoogleCalendar } from '@/lib/google-calendar'
 
 export async function changePassword(prevState: { error?: string; success?: boolean } | undefined, formData: FormData) {
   const currentPassword = formData.get('currentPassword') as string
@@ -86,95 +83,60 @@ export async function saveAdminIps(prevState: { error?: string; success?: boolea
   return saveAppSetting('admin_ips', ips.join(','))
 }
 
-// ── iPhone calendar ──────────────────────────────────────────────────────────
-// The iCloud public-calendar link. Saving it syncs straight away so the answer
-// to "did that work?" is a number rather than a wait; an empty value switches
-// the sync off and takes the mirrored events back off the calendar.
-export async function saveIcloudCalendar(prevState: { error?: string; success?: string } | undefined, formData: FormData) {
-  const url = ((formData.get('icloudUrl') as string) || '').trim()
-  if (!(await getAuthUser())) return { error: 'Not authenticated.' }
+// ── Google ───────────────────────────────────────────────────────────────────
+// Connecting happens through /api/auth/google/start (Google's own sign-in).
+// These are the two things the Settings card does once connected.
 
-  if (url) {
-    let host = ''
-    try { host = new URL(url.replace(/^webcals?:\/\//i, 'https://')).hostname } catch { /* falls through */ }
-    if (!/^(webcals?|https):\/\//i.test(url) || !/(^|\.)icloud\.com$/.test(host)) {
-      return { error: 'That should be the Public Calendar link from the iPhone, starting webcal:// and on icloud.com.' }
-    }
-  }
-
-  const saved = await saveAppSetting(ICLOUD_URL_SETTING, url)
-  if ('error' in saved && saved.error) return { error: saved.error }
-
-  const admin = createAdminClient()
-  if (!admin) return { error: 'Saved, but the server cannot sync right now.' }
-  try {
-    const r = await syncIcloudCalendar(admin)
-    revalidatePath('/dashboard/calendar')
-    revalidatePath('/dashboard')
-    if (!url) return { success: 'Switched off. iPhone events removed from the calendar.' }
-    return { success: `Synced. ${r ? r.added + r.updated : 0} events from your phone are on the calendar.` }
-  } catch (err) {
-    return { error: `Saved, but iCloud would not hand the calendar over: ${err instanceof Error ? err.message : 'unknown error'}. Check Public Calendar is still switched on.` }
-  }
-}
-
-// ── CRM → iPhone ─────────────────────────────────────────────────────────────
-// One form, three intents. Step one stores the Apple ID and app-specific
-// password and lists the account's calendars; step two picks the work
-// calendar and starts writing to it; 'disconnect' takes everything that was
-// written back off the phone and forgets the credentials.
-export async function saveIcloudPush(prevState: { error?: string; success?: string } | undefined, formData: FormData) {
+/** Choose which Google calendar the CRM syncs with, then sync straight away so
+ *  "did that work?" is answered by a number rather than a wait. */
+export async function saveGoogleCalendar(prevState: { error?: string; success?: string } | undefined, formData: FormData) {
   if (!(await getAuthUser())) return { error: 'Not authenticated.' }
   const admin = createAdminClient()
   if (!admin) return { error: 'The server cannot reach the database right now.' }
+  const account = await getGoogleAccount()
+  if (!account) return { error: 'Google is not connected. Connect it first.' }
 
-  const intent = (formData.get('intent') as string) || 'save'
-  const now = new Date().toISOString()
-  const setSecret = (key: string, value: string) => admin.from('integration_secrets').upsert({ key, value, updated_at: now })
-  const setSetting = (key: string, value: string) => admin.from('app_settings').upsert({ key, value, updated_at: now })
-  const finish = () => { revalidatePath('/dashboard/settings'); revalidatePath('/dashboard/calendar') }
-
-  if (intent === 'disconnect') {
-    await runPushAndRecord(admin, { removeAll: true })
-    await admin.from('integration_secrets').delete().in('key', [SECRET_USER, SECRET_PASSWORD])
-    await admin.from('app_settings').delete().in('key', [SETTING_CALENDAR_URL, SETTING_CALENDAR_NAME, SETTING_CALENDARS])
-    await admin.from('icloud_push').delete().neq('event_id', '00000000-0000-0000-0000-000000000000')
-    finish()
-    return { success: 'Disconnected. CRM events were taken off the phone calendar.' }
+  const calendarId = ((formData.get('calendarId') as string) || '').trim()
+  let calendars
+  try {
+    calendars = await listGoogleCalendars(account)
+  } catch (err) {
+    return { error: `Could not list your calendars: ${err instanceof Error ? err.message : 'unknown error'}` }
   }
-
-  const user = ((formData.get('appleId') as string) || '').trim()
-  // Apple shows the app-specific password in dashed groups; the dashes are
-  // cosmetic and both forms work, so strip nothing but whitespace.
-  const password = ((formData.get('appPassword') as string) || '').replace(/\s+/g, '')
-  const calendarUrl = ((formData.get('calendarUrl') as string) || '').trim()
-  const current = await getCaldavConfig(admin)
-
-  // New or changed credentials: prove them, and refresh the calendar list.
-  if (password || (user && user !== current.user)) {
-    if (!user || !password) return { error: 'Enter both the Apple ID and the app-specific password.' }
-    try {
-      const calendars = await listCalendars(user, password)
-      if (calendars.length === 0) return { error: 'Logged in, but that account has no calendars.' }
-      await setSecret(SECRET_USER, user)
-      await setSecret(SECRET_PASSWORD, password)
-      await setSetting(SETTING_CALENDARS, JSON.stringify(calendars))
-      finish()
-      return { success: 'Connected. Now choose your work calendar below and save.' }
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Could not connect to iCloud.' }
-    }
-  }
-
-  if (!current.user || !current.password) return { error: 'Enter the Apple ID and app-specific password first.' }
-  const choice = current.calendars.find((c) => c.url === calendarUrl)
+  const choice = calendars.find((c) => c.id === calendarId)
   if (!choice) return { error: 'Choose a calendar.' }
 
-  await setSetting(SETTING_CALENDAR_URL, choice.url)
-  await setSetting(SETTING_CALENDAR_NAME, choice.name)
-  const r = await runPushAndRecord(admin)
-  finish()
-  if (!r) return { error: 'Saved, but the first write to iCloud failed. The reason is shown on this card.' }
-  const more = r.remaining ? ` ${r.remaining} more will follow over the next few minutes.` : ''
-  return { success: `Writing to "${choice.name}". ${r.created} events added to the phone calendar.${more}` }
+  const now = new Date().toISOString()
+  await admin.from('app_settings').upsert([
+    { key: SETTING_CALENDAR_ID, value: choice.id, updated_at: now },
+    { key: SETTING_CALENDAR_NAME, value: choice.name, updated_at: now },
+  ])
+  const r = await syncGoogleCalendar(admin)
+  revalidatePath('/dashboard/settings')
+  revalidatePath('/dashboard/calendar')
+  revalidatePath('/dashboard')
+  if (!r.ok) return { error: `Saved, but the first sync failed: ${r.error}` }
+  const more = r.pushed?.remaining ? ` ${r.pushed.remaining} more will follow over the next few minutes.` : ''
+  return { success: `Syncing with "${choice.name}". ${r.pulled?.added ?? 0} events came in, ${r.pushed?.created ?? 0} went out.${more}` }
+}
+
+/** Take the CRM's events back off Google Calendar, remove Google's events from
+ *  the CRM, and forget the account. Email stops until Google is connected again. */
+export async function disconnectGoogleAccount(): Promise<{ error?: string; success?: string }> {
+  if (!(await getAuthUser())) return { error: 'Not authenticated.' }
+  const admin = createAdminClient()
+  if (!admin) return { error: 'The server cannot reach the database right now.' }
+  await syncGoogleCalendar(admin, { removeAll: true })
+  await disconnectGoogle()
+  await Promise.all([
+    admin.from('app_settings').delete().in('key', [SETTING_CALENDAR_ID, SETTING_CALENDAR_NAME]),
+    admin.from('google_calendar_push').delete().neq('event_id', '00000000-0000-0000-0000-000000000000'),
+  ])
+  // With the account gone the pull side has nothing to read, so one more run
+  // clears the mirrored events off the CRM calendar.
+  await syncGoogleCalendar(admin)
+  revalidatePath('/dashboard/settings')
+  revalidatePath('/dashboard/calendar')
+  revalidatePath('/dashboard')
+  return { success: 'Disconnected.' }
 }

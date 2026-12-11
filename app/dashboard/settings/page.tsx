@@ -2,36 +2,39 @@ import { createServerSupabaseClient, getVerifiedUser } from '@/lib/supabase'
 import SettingsForm from './SettingsForm'
 import RetainerInvoiceSettings from './RetainerInvoiceSettings'
 import PortalNotificationSettings from './PortalNotificationSettings'
-import IcloudCalendarSettings from './IcloudCalendarSettings'
-import IcloudPushSettings from './IcloudPushSettings'
+import GoogleSettings from './GoogleSettings'
 import MemorySettings from './MemorySettings'
 import { listMemories } from '@/lib/ai-memory'
 import { createAdminClient } from '@/lib/supabase-admin'
-import { getCaldavConfig, STATUS_KEY } from '@/lib/icloud-push'
+import { getGoogleAccount, getGoogleStatus, googleConfigured } from '@/lib/google'
+import { getCalendarChoice, listGoogleCalendars, STATUS_KEY, type SyncStatus } from '@/lib/google-calendar'
 import { APP_VERSION } from '@/lib/version'
 import { getAppSetting } from '@/app/actions/settings'
 import { getAdminIps, getRequestIp } from '@/lib/admin-ip'
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ google?: string; google_error?: string }> }) {
   const supabase = await createServerSupabaseClient()
 
-  // One wave for everything on the page. The iCloud config and the push
-  // status used to be more rounds awaited after this one,
-  // though none of them depends on anything here. The identity joins it too:
-  // the dashboard layout has already resolved it for this request.
+  // One wave for everything on the page. The identity joins it too: the
+  // dashboard layout has already resolved it for this request. The calendar
+  // list needs a live Google call, so it rides in the same wave off the
+  // (cached) account rather than after it.
   const admin = createAdminClient()
-  const [user, retainerInvoiceDay, adminIps, requestIp, icloudUrl, memories, caldav, pushStatus] = await Promise.all([
+  const [user, retainerInvoiceDay, adminIps, requestIp, memories, google, calendars, calendarChoice, syncStatus, params] = await Promise.all([
     getVerifiedUser(),
     getAppSetting('retainer_invoice_day'),
     getAdminIps(),
     getRequestIp(),
-    getAppSetting('icloud_calendar_url'),
     listMemories(supabase).catch(() => null),
-    // The password never leaves the server: the card is told only whether one
-    // is saved. Status is what the last push did, so a failure is visible.
-    admin ? getCaldavConfig(admin) : null,
+    getGoogleStatus(),
+    getGoogleAccount().then((a) => (a ? listGoogleCalendars(a).catch(() => null) : null)),
+    admin ? getCalendarChoice(admin) : null,
     admin ? admin.from('kv_cache').select('value').eq('key', STATUS_KEY).maybeSingle() : null,
+    searchParams,
   ])
+  const flash = params.google === 'connected'
+    ? { ok: true, message: 'Google connected. Choose the calendar to sync below.' }
+    : params.google_error ? { ok: false, message: params.google_error } : null
 
   return (
     <div className="space-y-6">
@@ -65,14 +68,15 @@ export default async function SettingsPage() {
       {/* Retainer Invoice Day */}
       <RetainerInvoiceSettings currentDay={retainerInvoiceDay ? parseInt(retainerInvoiceDay, 10) : 1} />
 
-      {/* iPhone calendar */}
-      <IcloudCalendarSettings currentUrl={icloudUrl ?? ''} />
-      <IcloudPushSettings
-        appleId={caldav?.user ?? ''}
-        connected={!!caldav?.user && !!caldav?.password}
-        calendars={caldav?.calendars ?? []}
-        calendarUrl={caldav?.calendarUrl ?? ''}
-        status={(pushStatus?.data?.value as { at: string; ok: boolean; error?: string; created?: number; updated?: number; removed?: number; remaining?: number } | undefined) ?? null}
+      {/* Gmail and Google Calendar */}
+      <GoogleSettings
+        configured={googleConfigured()}
+        email={google?.email ?? null}
+        tokenError={google?.error ?? null}
+        calendars={calendars}
+        calendarId={calendarChoice?.id ?? ''}
+        status={(syncStatus?.data?.value as SyncStatus | undefined) ?? null}
+        flash={flash}
       />
 
       {/* Portal self-view */}

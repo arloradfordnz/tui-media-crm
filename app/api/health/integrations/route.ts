@@ -5,7 +5,7 @@ import { checkMailConnection } from '@/lib/mail'
 import { hasCronBearer } from '@/lib/secure-compare'
 
 // Keeps integration_status warm so the assistant never has to probe Xero or
-// IMAP on the request path — and is now the only thing that texts Arlo without
+// Gmail on the request path — and is now the only thing that texts Arlo without
 // being asked.
 //
 // It replaces the daily heartbeat, which existed to make outages visible but
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
       integration: 'email',
       ok: mailOk,
       checked_at: checkedAt,
-      detail: mailOk ? null : 'IMAP login failed — check EMAIL_IMAP_* credentials.',
+      detail: mailOk ? null : 'Gmail is not answering. Reconnect Google at /dashboard/settings.',
     },
   ]
 

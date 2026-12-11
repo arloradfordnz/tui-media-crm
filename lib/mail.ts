@@ -1,9 +1,12 @@
-import { ImapFlow } from 'imapflow'
+import { getGoogleAccount, googleFetch, mapLimit, type GoogleAccount } from '@/lib/google'
+import { CRM_HEADER } from '@/lib/gmail-send'
 
-// Read-only IMAP access to hello@tuimedia.nz. Deliberately fetches envelope
-// data only (subject/from/date/flags) — never the message body — so nothing
-// here can ever mark a message \Seen behind Arlo's back. He reads his own
-// mail in Apple Mail; this just gives the assistant awareness of it.
+// Read-only access to the connected Gmail inbox (lib/google.ts), for the
+// client-mail sync and Tui's email tools. The scope is gmail.readonly, so
+// nothing here can mark a message read, label it or delete it: Arlo reads his
+// own mail in Gmail, this only gives the CRM and the assistant awareness of it.
+
+const API = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
 // The headers that mean "this was sent to a list, not to you".
 //
@@ -11,10 +14,14 @@ import { ImapFlow } from 'imapflow'
 // and Yahoo require it of anyone sending at volume. Precedence: bulk and
 // Auto-Submitted cover the older and the machine-generated cases.
 //
-// This replaced a denylist of sender domains, which is a game you cannot win —
+// This replaced a denylist of sender domains, which is a game you cannot win:
 // it was already letting posts-recaps@mail.instagram.com through, and the next
 // one would have been some address nobody had thought of.
-const BULK_HEADERS = ['list-unsubscribe', 'list-id', 'precedence', 'auto-submitted']
+const BULK_HEADERS = ['List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted']
+const ENVELOPE_HEADERS = ['Subject', 'From', 'To', 'Cc', 'Message-ID', ...BULK_HEADERS]
+
+// Several reads at once, under Gmail's per-user rate (about 50 reads a second).
+const CONCURRENCY = 8
 
 export type EmailSummary = {
   subject: string
@@ -24,156 +31,143 @@ export type EmailSummary = {
   flagged: boolean
   /** True when the message carries a header only bulk senders set. See BULK_HEADERS. */
   bulk: boolean
-  /** Recipients (to + cc), lowercased. Only used to cross-reference the sent
-   *  folder in fetchMailAwaitingReply — irrelevant for an inbox message. */
+  /** Recipients (to + cc), lowercased. Only used to cross-reference Sent in
+   *  the client-mail sync; empty for inbox messages. */
   to: string[]
-  /** Display names, where the envelope has them. Used by the leads board. */
+  /** Display names, where the headers have them. */
   fromName?: string
   toName?: string
 }
 
-/** Where sent mail actually lives. Hard-coding a name went wrong twice: first
- *  the account's manual "INBOX.Sent Messages", which the server later emptied
- *  in favour of "INBOX.Sent" (found 7 October 2026 — the folder was reading 0
- *  messages, so nothing ever counted as answered). The server flags the real
- *  one \\Sent, so ask it. */
-export async function resolveSentMailbox(client: ImapFlow): Promise<string> {
-  try {
-    const boxes = await client.list()
-    return boxes.find((b) => b.specialUse === '\\Sent')?.path ?? 'INBOX.Sent'
-  } catch {
-    return 'INBOX.Sent'
+type Header = { name: string; value: string }
+type Part = { mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string }; parts?: Part[]; headers?: Header[] }
+type GmailMessage = { id: string; labelIds?: string[]; internalDate?: string; payload?: Part & { headers?: Header[] } }
+
+const header = (m: GmailMessage, name: string) =>
+  m.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? ''
+
+/** `"Sam Johnson" <sam@x.co.nz>` → name and lowercased address. */
+function parseMailbox(v: string): { name?: string; address?: string } {
+  const angle = /^\s*"?([^"<]*?)"?\s*<([^>]+)>/.exec(v)
+  if (angle) return { name: angle[1].trim() || undefined, address: angle[2].trim().toLowerCase() }
+  const bare = /[^\s<>,;"]+@[^\s<>,;"]+/.exec(v)
+  return { address: bare?.[0].toLowerCase() }
+}
+
+const addresses = (v: string) => (v.match(/[^\s<>,;"]+@[^\s<>,;"]+/g) ?? []).map((a) => a.toLowerCase())
+
+function summarise(m: GmailMessage): EmailSummary {
+  const from = parseMailbox(header(m, 'From'))
+  const to = parseMailbox(header(m, 'To'))
+  return {
+    subject: header(m, 'Subject') || '(no subject)',
+    from: from.address ?? from.name ?? 'unknown',
+    date: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : null,
+    unread: !!m.labelIds?.includes('UNREAD'),
+    flagged: !!m.labelIds?.includes('STARRED'),
+    bulk: BULK_HEADERS.some((h) => header(m, h) !== ''),
+    to: [...addresses(header(m, 'To')), ...addresses(header(m, 'Cc'))],
+    fromName: from.name,
+    toName: to.name,
   }
 }
 
-export async function withClient<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T | null> {
-  const host = process.env.EMAIL_IMAP_HOST
-  const port = process.env.EMAIL_IMAP_PORT
-  const user = process.env.EMAIL_IMAP_USER
-  const password = process.env.EMAIL_IMAP_PASSWORD
-  if (!host || !port || !user || !password) {
-    console.error('[mail] Missing EMAIL_IMAP_HOST / EMAIL_IMAP_PORT / EMAIL_IMAP_USER / EMAIL_IMAP_PASSWORD')
+/** Ids of the newest `limit` messages under a label (INBOX, SENT), newest first. */
+async function listIds(account: GoogleAccount, label: string, limit: number, q?: string): Promise<string[]> {
+  const ids: string[] = []
+  let pageToken: string | undefined
+  while (ids.length < limit) {
+    const params = new URLSearchParams({ labelIds: label, maxResults: String(Math.min(500, limit - ids.length)) })
+    if (q) params.set('q', q)
+    if (pageToken) params.set('pageToken', pageToken)
+    const page = await googleFetch<{ messages?: { id: string }[]; nextPageToken?: string }>(account, `${API}/messages?${params}`)
+    ids.push(...(page.messages ?? []).map((m) => m.id))
+    if (!page.nextPageToken) break
+    pageToken = page.nextPageToken
+  }
+  return ids
+}
+
+function getMetadata(account: GoogleAccount, id: string, headers = ENVELOPE_HEADERS) {
+  const params = new URLSearchParams({ format: 'metadata' })
+  for (const h of headers) params.append('metadataHeaders', h)
+  return googleFetch<GmailMessage>(account, `${API}/messages/${id}?${params}`)
+}
+
+const getFull = (account: GoogleAccount, id: string) => googleFetch<GmailMessage>(account, `${API}/messages/${id}?format=full`)
+
+/** Newest `limit` messages under a label, envelope only. */
+async function fetchEnvelopes(account: GoogleAccount, label: string, limit: number): Promise<GmailMessage[]> {
+  const ids = await listIds(account, label, limit)
+  return mapLimit(ids, CONCURRENCY, (id) => getMetadata(account, id))
+}
+
+/** Never throws: no Google account, or Gmail failing, reads as nothing. */
+async function withAccount<T>(fn: (account: GoogleAccount) => Promise<T>): Promise<T | null> {
+  const account = await getGoogleAccount()
+  if (!account) {
+    console.error('[mail] No Google account connected (Settings → Google).')
     return null
   }
-
-  const client = new ImapFlow({
-    host,
-    port: Number(port),
-    secure: true,
-    auth: { user, pass: password },
-    logger: false,
-  })
-
   try {
-    await client.connect()
-    return await fn(client)
+    return await fn(account)
   } catch (err) {
-    console.error('[mail] IMAP error:', err)
+    console.error('[mail] Gmail error:', err instanceof Error ? err.message : err)
     return null
-  } finally {
-    await client.logout().catch(() => client.close())
   }
 }
 
-/** Envelope + flags for the most recent `limit` messages in one mailbox,
- *  newest first. The shared body behind fetchRecentEmails and the sent-folder
- *  read fetchMailAwaitingReply does — same four headers, same guarantee that
- *  nothing here can mark a message \\Seen, because the lock is read-only and
- *  headers are not a body fetch. */
-export async function fetchMailboxEnvelopes(client: ImapFlow, mailbox: string, limit: number): Promise<EmailSummary[]> {
-  const lock = await client.getMailboxLock(mailbox, { readOnly: true })
-  try {
-    const status = await client.status(mailbox, { messages: true })
-    const total = status.messages ?? 0
-    if (total === 0) return []
-
-    const start = Math.max(1, total - limit + 1)
-    const summaries: EmailSummary[] = []
-    for await (const msg of client.fetch(`${start}:${total}`, {
-      envelope: true,
-      flags: true,
-      headers: BULK_HEADERS,
-    })) {
-      const raw = msg.headers?.toString('utf8').toLowerCase() ?? ''
-      summaries.push({
-        subject: msg.envelope?.subject ?? '(no subject)',
-        from: msg.envelope?.from?.[0]?.address ?? msg.envelope?.from?.[0]?.name ?? 'unknown',
-        date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString() : null,
-        unread: !msg.flags?.has('\\Seen'),
-        flagged: !!msg.flags?.has('\\Flagged'),
-        bulk: BULK_HEADERS.some((h) => raw.includes(`${h}:`)),
-        fromName: msg.envelope?.from?.[0]?.name || undefined,
-        toName: msg.envelope?.to?.[0]?.name || undefined,
-        to: [...(msg.envelope?.to ?? []), ...(msg.envelope?.cc ?? [])]
-          .map((a) => a.address?.toLowerCase())
-          .filter((a): a is string => !!a),
-      })
-    }
-    return summaries.reverse()
-  } finally {
-    lock.release()
-  }
-}
-
-/** Most recent messages in the inbox, newest first. Envelope only — never marks as read. */
+/** Most recent messages in the inbox, newest first. Envelope only. */
 export async function fetchRecentEmails(limit = 15): Promise<EmailSummary[]> {
-  const result = await withClient((client) => fetchMailboxEnvelopes(client, 'INBOX', limit))
+  return (await withAccount(async (a) => (await fetchEnvelopes(a, 'INBOX', limit)).map(summarise))) ?? []
+}
+
+/** Unread messages only, the subset most likely to need a look. */
+export async function fetchUnreadEmails(limit = 15): Promise<EmailSummary[]> {
+  const result = await withAccount(async (a) => {
+    const ids = await listIds(a, 'INBOX', limit, 'is:unread')
+    return (await mapLimit(ids, CONCURRENCY, (id) => getMetadata(a, id))).map(summarise)
+  })
   return result ?? []
 }
 
-/** Unread messages only — the subset most likely to need a look. */
-export async function fetchUnreadEmails(limit = 15): Promise<EmailSummary[]> {
-  const all = await fetchRecentEmails(Math.max(limit, 30))
-  return all.filter((e) => e.unread).slice(0, limit)
-}
-
-// ── Inbox with message text, for client matching ────────────────────────────
+// ── Message text ────────────────────────────────────────────────────────────
 //
-// Everything above is envelope-only on purpose. Tailoring a heading to what a
-// client actually said needs the words, so this is the one place that reads
-// bodies — and it keeps the same guarantee: imapflow's download() issues
-// BODY.PEEK, the mailbox lock is read-only, and nothing here sets \\Seen.
-//
-// The text is returned to the caller to be summarised and thrown away. It is
-// never stored (see supabase/migrations/20261006_0001_client_emails.sql).
+// Tailoring a heading to what a client actually said needs the words, so the
+// client sync and read_emails read bodies. The text is returned to the caller
+// to be summarised and thrown away; it is never stored (see
+// supabase/migrations/20261006_0001_client_emails.sql).
 
 export type InboxMessage = EmailSummary & {
-  /** RFC 822 Message-ID — the dedup key, since a sync re-reads the inbox. */
+  /** RFC 822 Message-ID: the dedup key, since a sync re-reads the inbox.
+   *  The same header the old IMAP reader keyed on, so earlier rows still match. */
   messageId: string
   /** Plain text, quoted history trimmed, capped. Empty when unreadable. */
   text: string
 }
 
-const BODY_CAP_BYTES = 12_000
-
-type StructureNode = {
-  part?: string
-  type?: string
-  disposition?: string
-  childNodes?: StructureNode[]
-}
+const TEXT_CAP = 4000
 
 /** The best readable part: first text/plain, else first text/html. */
-export function pickTextPart(node: StructureNode | undefined): { part: string; html: boolean } | null {
+function pickText(part: Part | undefined): { data: string; html: boolean } | null {
   let html: string | null = null
-  const walk = (n: StructureNode): string | null => {
-    if (n.childNodes?.length) {
-      for (const child of n.childNodes) {
+  const walk = (p: Part): string | null => {
+    if (p.parts?.length) {
+      for (const child of p.parts) {
         const found = walk(child)
         if (found) return found
       }
       return null
     }
-    if (n.disposition === 'attachment') return null
-    const part = n.part ?? '1'
-    if (n.type === 'text/plain') return part
-    if (n.type === 'text/html' && !html) html = part
+    if (p.filename || !p.body?.data) return null
+    if (p.mimeType === 'text/plain') return p.body.data
+    if (p.mimeType === 'text/html' && !html) html = p.body.data
     return null
   }
-  if (!node) return null
-  const plain = walk(node)
-  if (plain) return { part: plain, html: false }
-  return html ? { part: html, html: true } : null
+  if (!part) return null
+  const plain = walk(part)
+  if (plain) return { data: plain, html: false }
+  return html ? { data: html, html: true } : null
 }
 
 function htmlToText(html: string): string {
@@ -184,7 +178,7 @@ function htmlToText(html: string): string {
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
 }
 
-/** Drop the quoted thread below the new reply — it is history, not news. */
+/** Drop the quoted thread below the new reply: it is history, not news. */
 function stripQuoted(text: string): string {
   const lines = text.replace(/\r/g, '').split('\n')
   const out: string[] = []
@@ -196,132 +190,68 @@ function stripQuoted(text: string): string {
   return out.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-export async function readPartText(client: ImapFlow, uid: number, found: { part: string; html: boolean }): Promise<string> {
-  try {
-    const { content } = await client.download(String(uid), found.part, { uid: true, maxBytes: BODY_CAP_BYTES })
-    const chunks: Buffer[] = []
-    for await (const chunk of content) chunks.push(chunk as Buffer)
-    const raw = Buffer.concat(chunks).toString('utf8')
-    return stripQuoted(found.html ? htmlToText(raw) : raw).slice(0, 4000)
-  } catch {
-    return ''
-  }
+function messageText(m: GmailMessage): string {
+  const found = pickText(m.payload)
+  if (!found) return ''
+  const raw = Buffer.from(found.data, 'base64url').toString('utf8')
+  return stripQuoted(found.html ? htmlToText(raw) : raw).slice(0, TEXT_CAP)
 }
 
 /**
- * Recent inbox messages WITH their text, plus the sent folder's envelopes so
- * the caller can tell which ones have been answered. `alreadyKnown` lets the
- * caller skip the body download for messages it has summarised before — the
- * expensive part of a sync is bodies, and on most syncs there are none new.
+ * Recent inbox messages WITH their text, plus Sent's envelopes so the caller
+ * can tell which have been answered. `alreadyKnown` and `wantBody` keep body
+ * reads to new mail the caller will use: on most syncs there is none.
+ *
+ * Sent leaves out the CRM's own automatic emails (they carry CRM_HEADER): a
+ * "your video is ready" email is not Arlo answering the client.
  */
 export async function fetchInboxForClientSync(
   limit: number,
   alreadyKnown: Set<string>,
-  /** Cheap pre-check on the envelope, so bodies are only downloaded for mail the caller will use. */
-  wantBody: (m: EmailSummary) => boolean = () => true
+  wantBody: (m: EmailSummary) => boolean = () => true,
 ): Promise<{ messages: InboxMessage[]; sent: EmailSummary[] } | null> {
-  return withClient(async (client) => {
-    const headers: { messageId: string; uid: number; summary: EmailSummary; structure?: StructureNode }[] = []
-    let messages: InboxMessage[] = []
+  return withAccount(async (account) => {
+    const [inbox, sentRaw] = await Promise.all([
+      fetchEnvelopes(account, 'INBOX', limit),
+      listIds(account, 'SENT', 150).then((ids) => mapLimit(ids, CONCURRENCY, (id) => getMetadata(account, id, ['To', 'Cc', CRM_HEADER]))),
+    ])
 
-    const lock = await client.getMailboxLock('INBOX', { readOnly: true })
-    try {
-      const total = (await client.status('INBOX', { messages: true })).messages ?? 0
-      if (total > 0) {
-        const start = Math.max(1, total - limit + 1)
-        for await (const msg of client.fetch(`${start}:${total}`, {
-          uid: true, envelope: true, flags: true, bodyStructure: true, headers: BULK_HEADERS,
-        })) {
-          const raw = msg.headers?.toString('utf8').toLowerCase() ?? ''
-          const messageId = msg.envelope?.messageId
-          if (!messageId) continue
-          headers.push({
-            messageId,
-            uid: msg.uid,
-            structure: msg.bodyStructure as StructureNode | undefined,
-            summary: {
-              subject: msg.envelope?.subject ?? '(no subject)',
-              from: msg.envelope?.from?.[0]?.address?.toLowerCase() ?? 'unknown',
-              date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString() : null,
-              unread: !msg.flags?.has('\\Seen'),
-              flagged: !!msg.flags?.has('\\Flagged'),
-              bulk: BULK_HEADERS.some((h) => raw.includes(`${h}:`)),
-              to: [],
-            },
-          })
-        }
+    const messages: InboxMessage[] = await mapLimit(inbox, CONCURRENCY, async (m) => {
+      const summary = summarise(m)
+      const messageId = header(m, 'Message-ID')
+      if (!messageId || summary.bulk) return null
+      let text = ''
+      if (!alreadyKnown.has(messageId) && wantBody(summary)) {
+        text = messageText(await getFull(account, m.id).catch(() => m))
       }
+      return { ...summary, messageId, text }
+    }).then((all) => all.filter((m): m is InboxMessage => !!m))
 
-      // Bodies are fetched after the envelope loop finishes: imapflow cannot
-      // run a second command while a fetch iterator is still open.
-      messages = []
-      for (const h of headers) {
-        if (h.summary.bulk) continue
-        let text = ''
-        if (!alreadyKnown.has(h.messageId) && wantBody(h.summary)) {
-          const found = pickTextPart(h.structure)
-          if (found) text = await readPartText(client, h.uid, found)
-        }
-        messages.push({ ...h.summary, messageId: h.messageId, text })
-      }
-
-    } finally {
-      lock.release()
-    }
-
-    // After the inbox lock is gone — a client holds one mailbox at a time.
-    const sent = await fetchMailboxEnvelopes(client, await resolveSentMailbox(client), 150).catch(() => [] as EmailSummary[])
+    const sent = sentRaw.filter((m) => !header(m, CRM_HEADER)).map(summarise)
     return { messages, sent }
   })
 }
 
-/** Inbox messages WITH their text, for when Arlo asks Tui to read or summarise
- *  mail. Newest first. Optional `search` matches subject or sender. Uses the
- *  same read-only lock and BODY.PEEK download as the client sync, so nothing
- *  here marks a message \\Seen. Text is returned to the caller and never stored. */
+/** Inbox messages WITH their text, for when Arlo asks Tui to read or
+ *  summarise mail. Newest first. `search` matches subject or sender. */
 export async function readInboxEmails(opts: { limit?: number; search?: string; unreadOnly?: boolean } = {}): Promise<(EmailSummary & { text: string })[]> {
   const limit = Math.min(Math.max(opts.limit ?? 5, 1), 10)
   const needle = opts.search?.toLowerCase().trim()
-  const result = await withClient(async (client) => {
-    const found: { uid: number; summary: EmailSummary; structure?: StructureNode }[] = []
-    const lock = await client.getMailboxLock('INBOX', { readOnly: true })
-    const out: (EmailSummary & { text: string })[] = []
-    try {
-      const total = (await client.status('INBOX', { messages: true })).messages ?? 0
-      if (total === 0) return out
-      const start = Math.max(1, total - 150 + 1)
-      for await (const msg of client.fetch(`${start}:${total}`, {
-        uid: true, envelope: true, flags: true, bodyStructure: true, headers: BULK_HEADERS,
-      })) {
-        const raw = msg.headers?.toString('utf8').toLowerCase() ?? ''
-        const summary: EmailSummary = {
-          subject: msg.envelope?.subject ?? '(no subject)',
-          from: msg.envelope?.from?.[0]?.address ?? msg.envelope?.from?.[0]?.name ?? 'unknown',
-          date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString() : null,
-          unread: !msg.flags?.has('\\Seen'),
-          flagged: !!msg.flags?.has('\\Flagged'),
-          bulk: BULK_HEADERS.some((h) => raw.includes(`${h}:`)),
-          to: [],
-        }
-        if (opts.unreadOnly && !summary.unread) continue
-        if (needle && !`${summary.subject} ${summary.from}`.toLowerCase().includes(needle)) continue
-        found.push({ uid: msg.uid, summary, structure: msg.bodyStructure as StructureNode | undefined })
-      }
-      // Bodies after the envelope loop: imapflow can't run a second command mid-fetch.
-      for (const h of found.reverse().slice(0, limit)) {
-        const part = pickTextPart(h.structure)
-        out.push({ ...h.summary, text: part ? await readPartText(client, h.uid, part) : '' })
-      }
-    } finally {
-      lock.release()
-    }
-    return out
+  const result = await withAccount(async (account) => {
+    // Gmail's own search does the filtering, so this reads only what it shows.
+    const q = [opts.unreadOnly ? 'is:unread' : '', needle ? `{subject:"${needle.replace(/"/g, '')}" from:"${needle.replace(/"/g, '')}"}` : ''].filter(Boolean).join(' ')
+    const ids = await listIds(account, 'INBOX', limit, q || undefined)
+    const full = await mapLimit(ids, CONCURRENCY, (id) => getFull(account, id))
+    return full.map((m) => ({ ...summarise(m), text: messageText(m) }))
   })
   return result ?? []
 }
 
-/** True only if login actually succeeds — used by the daily heartbeat to report real connectivity, not just "no results". */
+/** True only if Gmail actually answers, for the integrations health check. */
 export async function checkMailConnection(): Promise<boolean> {
-  const result = await withClient(async () => true)
+  const result = await withAccount(async (account) => {
+    await googleFetch(account, `${API}/profile`)
+    return true
+  })
   return result === true
 }

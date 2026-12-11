@@ -69,7 +69,7 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
   // to actually call list_xero_invoices / get_xero_invoice_detail — a real
   // receipt every time, not a prompt asking nicely for one.
   //
-  // IMAP is still deliberately absent for the same reason web search would
+  // Gmail is still deliberately absent for the same reason web search would
   // be: a live round trip on every single message. Xero invoices are simply
   // not fetched here at all now, live or cached.
   const since = await threadSince(now)

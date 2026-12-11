@@ -213,4 +213,5 @@
 // 3.58.1 — Revisions on a job are grouped under the video they're for, adding one lets you pick the video, and the Monday briefing names the video too.
 // 3.58.2 — Download on a job's delivered file saves the actual video: it was a blank link, so the browser saved the dashboard page under the video's name. Download links also keep macrons and dashes in filenames.
 // 3.59.0 — Template cleanup and a deep visual and mobile pass. Money and Finance are one page, icon animations and the Leads tab are gone, and backend bugs are fixed (duplicate proposal emails, Xero failures read as "nothing owed", calendar dates a day early). Revisions name the exact video or photo, extra people can be added to a client's portal, the marketing login is removed, every dropdown is the app's own (lint enforced) with no scrollbars, whole rows open their record, Volunteer moved into Type, and the Jobs list shows the client's type.
-export const APP_VERSION = '3.59.0'
+// 3.60.0 — Email and calendar run through Google. Client emails send from the connected Gmail account and replies come back to it, the inbox is read through Gmail (read-only), and one Google Calendar syncs both ways with the CRM. Connect it in Settings. Resend, IMAP and iCloud are removed.
+export const APP_VERSION = '3.60.0'

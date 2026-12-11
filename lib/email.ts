@@ -1,18 +1,11 @@
-import { Resend } from 'resend'
+import { sendGmail, EmailNotConfigured } from '@/lib/gmail-send'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { APP_URL, ADMIN_EMAIL } from '@/lib/app-config'
 import { brandIdentity, portalAuthHref, resolveBrand, type BrandIdentity } from '@/lib/brand'
 
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null
-
-const FROM = process.env.EMAIL_FROM || 'Tui Media <noreply@dashboard.tuimedia.nz>'
-
-/* The sending ADDRESS never changes (it is the verified Resend domain); only
-   the display name in front of it follows the client's brand. */
-const FROM_ADDRESS = /<([^>]+)>/.exec(FROM)?.[1] ?? FROM
-function fromFor(id: BrandIdentity) {
-  return id.brand === 'tui_media' ? FROM : `${id.senderName} <${FROM_ADDRESS}>`
-}
+/* Every email goes out through the connected Gmail account (lib/gmail-send.ts),
+   from its own address. Only the display name in front of it follows the
+   client's brand. */
 
 /* Emails Arlo gets himself (briefing, admin alerts) are always Tui Media. */
 const TUI = brandIdentity('tui_media')
@@ -153,7 +146,6 @@ async function send({
   clientId,
   jobId,
   brand,
-  attachments,
   rethrow,
 }: {
   to: string
@@ -164,29 +156,20 @@ async function send({
   jobId?: string
   /** The client's (or job's) brand, when the caller already has it. */
   brand?: string | null
-  attachments?: { filename: string; content: string }[]
   rethrow?: boolean
 }): Promise<boolean> {
   const branded = typeof subjectIn === 'function' || typeof htmlIn === 'function'
   const id = !branded ? TUI : brand !== undefined ? brandIdentity(brand) : await lookupBrand(clientId, jobId)
   const subject = typeof subjectIn === 'function' ? subjectIn(id) : subjectIn
   const html = typeof htmlIn === 'function' ? htmlIn(id) : htmlIn
-  if (!resend) {
-    console.log(`[email skipped] No RESEND_API_KEY — would have sent to ${to}: ${subject}`)
-    await logEmail({ to, subject, type, status: 'failed', error: 'No RESEND_API_KEY configured', clientId, jobId })
-    if (rethrow) throw new Error('Email not configured — RESEND_API_KEY is missing.')
-    return false
-  }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const payload: any = { from: fromFor(id), to, subject, html }
-    if (attachments && attachments.length) payload.attachments = attachments
-    await resend.emails.send(payload)
+    await sendGmail({ fromName: id.senderName, to, subject, html })
     await logEmail({ to, subject, type, status: 'sent', clientId, jobId })
     return true
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err)
-    console.error('[email error]', err)
+    if (err instanceof EmailNotConfigured) console.log(`[email skipped] ${errorMessage} Would have sent to ${to}: ${subject}`)
+    else console.error('[email error]', err)
     await logEmail({ to, subject, type, status: 'failed', error: errorMessage, clientId, jobId })
     if (rethrow) throw err
     return false
@@ -204,9 +187,11 @@ const BRIEFING_SIGNOFF = `
   <p style="color:${C.ink};font-size:15px;font-weight:600;margin:36px 0 0;">Tui Media</p>
 `
 
+/* These used to come from a no-reply address. They now come from the Gmail
+   inbox itself, so a reply reaches a person and the footer just says so. */
 const NO_REPLY = `
   <div style="border-top:1px solid ${C.rule};margin-top:36px;padding-top:20px;">
-    <p style="color:${C.faint};font-size:13px;line-height:1.55;margin:0;">This is an automated message, so there is no one at the other end of a reply. If you need to get in touch, email <a href="mailto:${ADMIN_EMAIL}" style="color:${C.ink};text-decoration:underline;">${ADMIN_EMAIL}</a></p>
+    <p style="color:${C.faint};font-size:13px;line-height:1.55;margin:0;">Questions? Just reply to this email.</p>
   </div>
 `
 

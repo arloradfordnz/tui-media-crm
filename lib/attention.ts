@@ -4,7 +4,7 @@
 // agrees.
 //
 // Everything here is CRM-only: Supabase queries and pure functions, no Xero
-// and no IMAP. That is deliberate. Those are slow, uncached on cold start and
+// and no Gmail. That is deliberate. Those are slow, uncached on cold start and
 // fail independently, and blocking first paint on them is what made the
 // dashboard feel dead. Xero-derived figures load separately behind Suspense.
 
