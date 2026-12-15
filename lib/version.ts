@@ -217,4 +217,5 @@
 // 3.61.0 — The marketing email is gone. A client's Details tab has Other people instead, with a + to add more: each gets their own login, the same portal access as the main contact, and the same emails (deliveries, approvals, revisions, proposals, documents, reminders). Their replies file under the client in Your week.
 // 3.61.1 — The delivery email names the video that was delivered, not just the project. A client's Photos tab also lists photos uploaded to their jobs (they only showed on the job), labelled with the job's deliverable.
 // 3.61.2 — Settings has a Turn off the reminder checkbox under Retainer Invoicing, which hides the retainer invoice day banner on the Money page.
-export const APP_VERSION = '3.61.2'
+// 3.62.0 — Raw files: upload with the version set to Raw Files and the portal shows them as a compact grid of small tiles (videos play in the viewer), with Select and Download all, and no Approve or reminders. The portal is faster with lots of files: download links are signed without the AWS SDK and stay the same for a day so thumbnails cache, videos only load near the screen and show a poster frame (grabbed at upload, and backfilled for existing videos), and past four files a deliverable shows the rest behind Show all.
+export const APP_VERSION = '3.62.0'

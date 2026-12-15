@@ -86,6 +86,7 @@ export function statusLabel(status: string): string {
     revised_cut: 'Revised Cut',
     final: 'Final',
     raw: 'Raw Files',
+    raw_files: 'Raw Files',
     wedding: 'Wedding',
     anniversary: 'Anniversary & Couples',
     corporate: 'Corporate',

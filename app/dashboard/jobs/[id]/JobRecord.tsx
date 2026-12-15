@@ -15,6 +15,8 @@ import { useToast } from '@/components/Toast'
 import DatePicker from '@/components/DatePicker'
 import JobTimeTracker, { type TimeEntry } from './JobTimeTracker'
 import { useMediaQuery } from '@/lib/useMediaQuery'
+import { isVideoMime } from '@/lib/media-kind'
+import { uploadVideoPoster } from '@/lib/video-poster'
 import Field from '@/components/Field'
 import ShootLocations from './ShootLocations'
 import type { JobLocation } from '@/app/actions/job-locations'
@@ -321,6 +323,8 @@ export default function JobRecord({ job }: { job: JobData }) {
       })
       const done = await doneRes.json()
       if (!doneRes.ok || !done.file) throw new Error(done.error || 'Failed to finalise upload')
+      // The portal's poster frame for a video, in the background.
+      if (isVideoMime(file.type, file.name)) uploadVideoPoster(done.file.id, file).catch(() => {})
 
       setUploadedFiles((prev) => ({
         ...prev,
@@ -1132,6 +1136,11 @@ function DeliverableUploadForm({ deliverableId, uploading, progress, stage, curr
           <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes..." className="field-input text-sm" />
       </Field>
       </div>
+      {version === 'raw_files' && (
+        <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+          Raw files show in the portal as a compact grid the client can preview and download. Nothing to approve, and no reminders.
+        </p>
+      )}
       {uploading && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-secondary)' }}>

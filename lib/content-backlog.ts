@@ -120,7 +120,9 @@ export function parseJobMonth(name: string, createdAt: string | null): { year: n
   return { year: best, monthIdx: monthIdx }
 }
 
-type RawDeliverable = { id: string; delivery_files: { id: string; created_at: string }[] | null }
+type RawDeliverable = { id: string; delivery_files: { id: string; created_at: string; version_label?: string | null }[] | null }
+const cutsOf = (d: RawDeliverable) => (d.delivery_files ?? []).filter((f) => f.version_label !== 'raw_files')
+const isRawOnly = (d: RawDeliverable) => (d.delivery_files ?? []).length > 0 && cutsOf(d).length === 0
 type RawJob = {
   id: string
   name: string
@@ -178,7 +180,7 @@ export async function getContentBacklog(
   const CLIENT_COLS = 'id, name, monthly_retainer, shoots_per_month, videos_per_month, retainer_paused_from, videos_open_ended, is_volunteer'
   // Archived jobs are included on purpose: an archived month still shipped its
   // videos, and dropping it would invent a hole in the history.
-  const JOB_EMBED = 'jobs(id, name, status, created_at, client_id, deliverables(id, delivery_files(id, created_at)))'
+  const JOB_EMBED = 'jobs(id, name, status, created_at, client_id, deliverables(id, delivery_files(id, created_at, version_label)))'
   // Shoots, bucketed below by the NZ calendar month they happened in.
   // Deliberately keyed off the event's own client_id rather than its job: a
   // retainer month job holds one shoot_date, so a month with two shoots in it
@@ -288,8 +290,10 @@ export async function getContentBacklog(
     if (byMonth.size === 0) continue
 
     const countFor = (entry: { jobs: RawJob[] }) => {
-      const deliverables = entry.jobs.flatMap((j) => j.deliverables ?? [])
-      const uploaded = deliverables.filter((d) => (d.delivery_files ?? []).length > 0).length
+      // Raw files aren't a video: a deliverable holding only raw footage
+      // neither counts toward the month nor as one delivered.
+      const deliverables = entry.jobs.flatMap((j) => j.deliverables ?? []).filter((d) => !isRawOnly(d))
+      const uploaded = deliverables.filter((d) => cutsOf(d).length > 0).length
       return { expected: deliverables.length, uploaded }
     }
 
@@ -360,7 +364,7 @@ export async function getContentBacklog(
 
     const allUploads = clientJobs
       .flatMap((j) => j.deliverables ?? [])
-      .flatMap((d) => d.delivery_files ?? [])
+      .flatMap((d) => cutsOf(d))
       .map((f) => f.created_at)
       .filter(Boolean)
       .sort()

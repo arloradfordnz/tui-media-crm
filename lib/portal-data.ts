@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
-import { isPhotoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
+import { isPhotoMime, isVideoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
 
 /**
@@ -171,6 +171,12 @@ export async function loadPortalData(client: PortalClient) {
             ...(!f.archived_at && f.file_name && !f.file_url && isPhotoMime(f.mime_type, f.original_name) ? {
               thumbUrl: f.thumb_ready ? await signedThumbUrl(f.file_name).catch(() => null) : null,
               thumbFallback: thumbRouteUrl('d', f.id),
+            } : {}),
+            // A video's poster frame, grabbed in the browser when it was
+            // uploaded (lib/video-poster.ts). No fallback route: making one
+            // on the server would mean pulling the whole video down.
+            ...(!f.archived_at && f.file_name && !f.file_url && f.thumb_ready && isVideoMime(f.mime_type, f.original_name) ? {
+              thumbUrl: await signedThumbUrl(f.file_name).catch(() => null),
             } : {}),
             mimeType: f.mime_type,
             versionLabel: f.version_label,

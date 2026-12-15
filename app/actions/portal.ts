@@ -293,7 +293,7 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
 
   const { data: file } = await admin
     .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, mime_type, archived_at, deliverables(job_id)')
+    .select('id, original_name, share_token, delivery_status, mime_type, archived_at, version_label, deliverables(job_id)')
     .eq('id', deliveryFileId)
     .single()
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
@@ -308,7 +308,8 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
   // decision, so a photo, a PDF or an already-approved cut changes nothing.
   const isVideo = !!file.mime_type?.startsWith('video/') || VIDEO_FILE.test(file.original_name || '')
   const awaitingDecision = file.delivery_status === 'sent' || file.delivery_status === 'viewed'
-  const autoApprove = isVideo && awaitingDecision && !file.archived_at
+  // Raw footage is never signed off, so taking it signs nothing.
+  const autoApprove = isVideo && awaitingDecision && !file.archived_at && file.version_label !== 'raw_files'
   if (autoApprove) {
     await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type }, jobId, how: 'download' })
     revalidatePath('/portal/')

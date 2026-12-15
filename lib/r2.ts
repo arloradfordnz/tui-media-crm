@@ -1,5 +1,6 @@
+import { createHash, createHmac } from 'crypto'
 import { S3Client } from '@aws-sdk/client-s3'
-import { GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 const endpoint = process.env.R2_ENDPOINT
@@ -32,12 +33,72 @@ export async function signedUploadUrl(key: string, contentType: string, expiresI
   )
 }
 
+// Download links are signed here rather than through the SDK's presigner.
+//
+// getSignedUrl runs the whole S3 middleware stack and derives the signing key
+// from scratch for every URL, and the portal asks for up to three URLs per
+// file: a client with a couple of hundred files was spending a noticeable
+// slice of every page render just signing. A SigV4 query signature is one
+// SHA-256 and one HMAC once the day's signing key is cached.
+//
+// The signing time is also rounded down (to the day, for the usual 7-day
+// link). The SDK stamped the current second, so every visit produced
+// different URLs for the same files and the browser re-downloaded every
+// gallery thumbnail each time. Rounded, the URL for a file stays the same
+// for a day and the cached copy gets used.
+
+const r2Host = (() => {
+  try { return `${bucket}.${new URL(endpoint!).host}` } catch { return '' }
+})()
+
+// RFC 3986, which is what SigV4 wants (encodeURIComponent leaves !'()* alone).
+function enc(s: string) {
+  return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
+const keyCache = new Map<string, Buffer>()
+function signingKey(day: string) {
+  let k = keyCache.get(day)
+  if (!k) {
+    const h = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest()
+    k = h(h(h(h(`AWS4${secretAccessKey}`, day), 'auto'), 's3'), 'aws4_request')
+    keyCache.clear()
+    keyCache.set(day, k)
+  }
+  return k
+}
+
+export function presignGet(key: string, expiresInSeconds: number, extra: Record<string, string> = {}) {
+  if (!r2Host || !accessKeyId || !secretAccessKey) throw new Error('R2 is not configured')
+  // At most a seventh of the lifetime, so a link always has 6/7 of it left.
+  const step = Math.min(86400, Math.max(60, Math.floor(expiresInSeconds / 7)))
+  const t = new Date(Math.floor(Date.now() / 1000 / step) * step * 1000)
+  const amzDate = t.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const day = amzDate.slice(0, 8)
+  const scope = `${day}/auto/s3/aws4_request`
+  const params: Record<string, string> = {
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Content-Sha256': 'UNSIGNED-PAYLOAD',
+    'X-Amz-Credential': `${accessKeyId}/${scope}`,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': String(expiresInSeconds),
+    'X-Amz-SignedHeaders': 'host',
+    ...extra,
+  }
+  const query = Object.keys(params)
+    .map((k) => [enc(k), enc(params[k])] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&')
+  const path = '/' + key.split('/').map(enc).join('/')
+  const canonical = ['GET', path, query, `host:${r2Host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+  const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, createHash('sha256').update(canonical).digest('hex')].join('\n')
+  const signature = createHmac('sha256', signingKey(day)).update(toSign).digest('hex')
+  return `https://${r2Host}${path}?${query}&X-Amz-Signature=${signature}`
+}
+
 export async function signedDownloadUrl(key: string, expiresInSeconds = 60 * 60 * 24 * 7) {
-  return getSignedUrl(
-    r2,
-    new GetObjectCommand({ Bucket: R2_BUCKET, Key: key }),
-    { expiresIn: expiresInSeconds }
-  )
+  return presignGet(key, expiresInSeconds)
 }
 
 // Force-download URL — sets Content-Disposition: attachment so mobile browsers
@@ -50,15 +111,9 @@ export async function signedDownloadUrlAttachment(key: string, filename?: string
   // names with macrons or dashes ("Ōtautahi — Final.mp4") save as written
   // instead of garbled. The bytes are the stored object, untouched.
   const ascii = name.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').trim() || 'download'
-  return getSignedUrl(
-    r2,
-    new GetObjectCommand({
-      Bucket: R2_BUCKET,
-      Key: key,
-      ResponseContentDisposition: `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
-    }),
-    { expiresIn: expiresInSeconds }
-  )
+  return presignGet(key, expiresInSeconds, {
+    'response-content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+  })
 }
 
 export async function deleteObject(key: string) {

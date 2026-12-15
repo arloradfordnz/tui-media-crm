@@ -2,7 +2,8 @@ import { createHmac, timingSafeEqual } from 'crypto'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { r2, R2_BUCKET, signedDownloadUrl } from '@/lib/r2'
 
-// Small previews for photo galleries.
+// Small previews for photo galleries, and poster frames for videos (made in
+// the browser at upload, lib/video-poster.ts, and stored the same way).
 //
 // The portal gallery used to put the delivered file itself in every tile: a
 // shoot of 116 camera JPEGs is a couple of gigabytes, and the grid sat as
@@ -87,3 +88,6 @@ export function isPhotoMime(mime: string | null | undefined, name?: string | nul
   const n = (name || '').toLowerCase()
   return ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.tif', '.tiff'].some((x) => n.endsWith(x))
 }
+
+// Shared with the browser (the upload form), so it lives on its own.
+export { isVideoMime } from '@/lib/media-kind'

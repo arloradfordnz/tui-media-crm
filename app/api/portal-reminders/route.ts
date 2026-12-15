@@ -80,6 +80,8 @@ export async function GET(req: NextRequest) {
       .from('delivery_files')
       .select('id, original_name, created_at, viewed_at, last_reminded_at, deliverables(job_id, jobs(name, clients(id, name, email, contact_person, portal_token)))')
       .in('delivery_status', ['sent', 'viewed'])
+      // Raw files are handed over, not signed off, so nothing to chase.
+      .neq('version_label', 'raw_files')
       .is('approved_at', null)
       .is('archived_at', null)
       .lt('created_at', firstCutoff)
