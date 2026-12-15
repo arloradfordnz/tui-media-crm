@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 
 type Photo = { id: string; originalName: string; createdAt: string; url: string | null }
+type JobPhoto = Photo & { jobName: string; deliverableTitle: string }
 
 // iPhone photos are HEIC, and Chrome hands a .heic file over with an EMPTY
 // file.type. The old `type.startsWith('image/')` filter silently dropped every
@@ -46,6 +47,7 @@ async function prepare(file: File): Promise<File> {
 // straight to R2 a few at a time and appear in the portal's Photos gallery.
 export default function ClientPhotos({ clientId }: { clientId: string }) {
   const [photos, setPhotos] = useState<Photo[] | null>(null)
+  const [jobPhotos, setJobPhotos] = useState<JobPhoto[]>([])
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -57,13 +59,14 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
     const res = await fetch(api)
     const json = await res.json().catch(() => ({}))
     setPhotos(res.ok ? json.photos : [])
+    setJobPhotos(res.ok ? json.jobPhotos ?? [] : [])
   }, [api])
 
   useEffect(() => {
     let live = true
     fetch(api)
       .then((r) => (r.ok ? r.json() : { photos: [] }))
-      .then((j) => { if (live) setPhotos(j.photos ?? []) })
+      .then((j) => { if (live) { setPhotos(j.photos ?? []); setJobPhotos(j.jobPhotos ?? []) } })
       .catch(() => { if (live) setPhotos([]) })
     return () => { live = false }
   }, [api])
@@ -156,14 +159,15 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
       >
         {photos === null ? (
           <p className="text-sm py-6 text-center" style={{ color: 'var(--text-tertiary)' }}>Loading photos…</p>
-        ) : photos.length === 0 ? (
+        ) : photos.length === 0 && jobPhotos.length === 0 ? (
           <div className="empty-state">
             <Camera className="w-10 h-10 empty-icon" />
             <p className="empty-title">No photos yet</p>
             <p className="empty-description">Drop photos here or use Add photos. They show up in the client&apos;s portal straight away.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+          <>
+          {photos.length > 0 && <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
             {photos.map((p) => (
               <div key={p.id} className="relative group rounded-lg overflow-hidden" style={{ aspectRatio: '1', background: 'var(--bg-elevated)' }}>
                 {p.url && (
@@ -183,7 +187,26 @@ export default function ClientPhotos({ clientId }: { clientId: string }) {
                 </button>
               </div>
             ))}
-          </div>
+          </div>}
+          {jobPhotos.length > 0 && (
+            <div className={photos.length > 0 ? 'mt-6' : ''}>
+              <p className="text-xs font-semibold mb-2" style={{ color: 'var(--text-secondary)' }}>From their jobs ({jobPhotos.length})</p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+                {jobPhotos.map((p) => (
+                  <div key={p.id} className="relative rounded-lg overflow-hidden" style={{ aspectRatio: '1', background: 'var(--bg-elevated)' }} title={`${p.jobName}: ${p.deliverableTitle}`}>
+                    {p.url && (
+                      <a href={p.url} target="_blank" rel="noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={p.url} alt={p.originalName} loading="lazy" className="w-full h-full" style={{ objectFit: 'cover', display: 'block' }} />
+                      </a>
+                    )}
+                    <span className="absolute bottom-0 inset-x-0 px-1.5 py-1 text-[10px] truncate" style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}>{p.deliverableTitle}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
       <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />

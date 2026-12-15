@@ -32,18 +32,18 @@ export async function PATCH(request: NextRequest) {
     // three awaited one after another.
     const { data: file } = await supabase
       .from('delivery_files')
-      .select('deliverables(job_id, jobs(name, client_id, clients(name, email, portal_token)))')
+      .select('deliverables(job_id, title, jobs(name, client_id, clients(name, email, portal_token)))')
       .eq('id', fileId)
       .maybeSingle()
 
-    type Row = { deliverables: { job_id: string; jobs: { name: string; client_id: string; clients: { name: string; email: string | null; portal_token: string | null } | null } | null } | null }
+    type Row = { deliverables: { job_id: string; title: string; jobs: { name: string; client_id: string; clients: { name: string; email: string | null; portal_token: string | null } | null } | null } | null }
     const deliverable = (file as unknown as Row | null)?.deliverables
     const job = deliverable?.jobs
     if (deliverable && job) {
       const client = job.clients
       if (client?.email && client.portal_token) {
         const portalUrl = `${APP_URL}/portal/client/${client.portal_token}`
-        await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id)
+        await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id, undefined, deliverable.title)
       }
       await Promise.all([
         supabase.from('activities').insert({

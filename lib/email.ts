@@ -501,11 +501,15 @@ function wrapFor(id: BrandIdentity, body: string, preheader?: string) {
 
 // --- Email functions ---
 
-export async function sendPortalDeliveryEmail(to: string, clientName: string, jobName: string, portalUrl: string, clientId?: string, jobId?: string, brand?: string | null) {
+export async function sendPortalDeliveryEmail(to: string, clientName: string, jobName: string, portalUrl: string, clientId?: string, jobId?: string, brand?: string | null, deliverableTitle?: string | null) {
   const tpl = getTemplate('delivery')
+  // A job can hold several videos, each its own deliverable. Name the one that
+  // just landed so the client knows which it is, not only the project.
+  const item = deliverableTitle?.trim()
+  const named = item && item.toLowerCase() !== jobName.trim().toLowerCase() ? item : null
   const vars = { clientName, jobName, portalUrl }
-  const subject = replacePlaceholders(tpl.subject, vars)
-  const bodyText = replacePlaceholdersHtml(tpl.body, vars)
+  const subject = replacePlaceholders(tpl.subject, { ...vars, jobName: named ? `${named} (${jobName})` : jobName })
+  const bodyText = replacePlaceholdersHtml(tpl.body, { ...vars, jobName: named ? `${named} for ${jobName}` : jobName })
 
   await send({
     to,

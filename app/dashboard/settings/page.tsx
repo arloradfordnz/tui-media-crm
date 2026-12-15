@@ -20,9 +20,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   // list needs a live Google call, so it rides in the same wave off the
   // (cached) account rather than after it.
   const admin = createAdminClient()
-  const [user, retainerInvoiceDay, adminIps, requestIp, memories, google, calendars, calendarChoice, syncStatus, params] = await Promise.all([
+  const [user, retainerInvoiceDay, reminderSetting, adminIps, requestIp, memories, google, calendars, calendarChoice, syncStatus, params] = await Promise.all([
     getVerifiedUser(),
     getAppSetting('retainer_invoice_day'),
+    getAppSetting('retainer_invoice_reminder'),
     getAdminIps(),
     getRequestIp(),
     listMemories(supabase).catch(() => null),
@@ -66,7 +67,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <SettingsForm email={user?.email} />
 
       {/* Retainer Invoice Day */}
-      <RetainerInvoiceSettings currentDay={retainerInvoiceDay ? parseInt(retainerInvoiceDay, 10) : 1} />
+      <RetainerInvoiceSettings reminderOff={reminderSetting === 'off'} currentDay={retainerInvoiceDay ? parseInt(retainerInvoiceDay, 10) : 1} />
 
       {/* Gmail and Google Calendar */}
       <GoogleSettings

@@ -27,7 +27,28 @@ export async function GET(_req: Request, { params }: Params) {
     createdAt: p.created_at,
     url: await signedDownloadUrl(p.file_name, 60 * 60).catch(() => null),
   })))
-  return Response.json({ photos })
+  // Photos uploaded to this client's jobs as deliverables live in
+  // delivery_files, not client_photos, so they never showed on this tab.
+  // Listed read-only, labelled with the job they belong to.
+  const { data: jobRows } = await supabase
+    .from('deliverables')
+    .select('title, jobs!inner(name, client_id), delivery_files(id, file_name, file_url, original_name, mime_type, created_at, delivery_status, archived_at)')
+    .eq('jobs.client_id', id)
+  type DF = { id: string; file_name: string | null; file_url: string | null; original_name: string; mime_type: string | null; created_at: string; delivery_status: string; archived_at: string | null }
+  const isImg = (f: DF) => (f.mime_type ?? '').startsWith('image/') || /\.(jpe?g|png|webp|gif|avif|tiff?)$/i.test(f.original_name)
+  const jobPhotos = (await Promise.all(((jobRows ?? []) as unknown as { title: string; jobs: { name: string }; delivery_files: DF[] }[]).flatMap((d) =>
+    (d.delivery_files ?? [])
+      .filter((f) => f.delivery_status !== 'uploading' && !f.archived_at && isImg(f))
+      .map(async (f) => ({
+        id: f.id,
+        originalName: f.original_name,
+        createdAt: f.created_at,
+        jobName: d.jobs?.name ?? '',
+        deliverableTitle: d.title,
+        url: f.file_url ?? (f.file_name ? await signedDownloadUrl(f.file_name, 60 * 60).catch(() => null) : null),
+      })),
+  ))).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return Response.json({ photos, jobPhotos })
 }
 
 export async function POST(request: Request, { params }: Params) {

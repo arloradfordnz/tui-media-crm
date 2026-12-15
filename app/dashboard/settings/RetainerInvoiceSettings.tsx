@@ -5,7 +5,7 @@ import { saveRetainerInvoiceDay } from '@/app/actions/settings'
 import { CalendarDays } from 'lucide-react'
 import Field from '@/components/Field'
 
-export default function RetainerInvoiceSettings({ currentDay }: { currentDay: number }) {
+export default function RetainerInvoiceSettings({ currentDay, reminderOff }: { currentDay: number; reminderOff: boolean }) {
   const [state, action, pending] = useActionState(saveRetainerInvoiceDay, undefined)
 
   return (
@@ -34,6 +34,10 @@ export default function RetainerInvoiceSettings({ currentDay }: { currentDay: nu
         <button type="submit" disabled={pending} className="btn-primary mb-6">
           {pending ? 'Saving…' : 'Save'}
         </button>
+        <label className="flex items-center gap-2 text-xs mb-6" style={{ color: 'var(--text-secondary)' }}>
+          <input type="checkbox" name="reminderOff" defaultChecked={reminderOff} />
+          Turn off the reminder
+        </label>
       </form>
       {state?.error && <p className="text-sm mt-2" style={{ color: 'var(--danger)' }}>{state.error}</p>}
       {/* The action returns a union — one arm has `success`, the other only

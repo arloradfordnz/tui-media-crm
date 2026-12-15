@@ -89,7 +89,7 @@ export async function PATCH(request: NextRequest) {
   try {
     const { data: deliverable } = await supabase
       .from('deliverables')
-      .select('job_id')
+      .select('job_id, title')
       .eq('id', record.deliverable_id)
       .single()
 
@@ -105,7 +105,7 @@ export async function PATCH(request: NextRequest) {
         const portalUrl = client.portal_token ? `${APP_URL}/portal/client/${client.portal_token}` : null
 
         if (notify && client.email && portalUrl) {
-          await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id)
+          await sendPortalDeliveryEmail(client.email, client.name, job.name, portalUrl, job.client_id, deliverable.job_id, undefined, deliverable.title)
         }
 
         if (!announceOnly) await supabase.from('activities').insert({

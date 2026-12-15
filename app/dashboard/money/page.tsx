@@ -35,16 +35,17 @@ export default async function MoneyPage({ searchParams }: { searchParams: Search
   let fetchError: string | null = null
   let retainerInvoiceDay: number | undefined
   try {
-    const [s, t, m, dayStr] = await Promise.all([
+    const [s, t, m, dayStr, reminderSetting] = await Promise.all([
       fetchXeroSummaryCached(),
       fetchXeroTransactionsCached(),
       fetchMonthlyPnlCached(36),
       getAppSetting('retainer_invoice_day'),
+      getAppSetting('retainer_invoice_reminder'),
     ])
     summary = s
     transactions = t ?? []
     monthly = m ?? []
-    retainerInvoiceDay = dayStr ? parseInt(dayStr, 10) : 1
+    retainerInvoiceDay = reminderSetting === 'off' ? undefined : dayStr ? parseInt(dayStr, 10) : 1
   } catch (e) {
     fetchError = (e as Error).message
     console.error('[Money] Xero fetch failed:', e)

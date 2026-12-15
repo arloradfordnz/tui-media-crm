@@ -63,6 +63,8 @@ export async function saveRetainerInvoiceDay(prevState: { error?: string; succes
   const dayRaw = formData.get('retainerInvoiceDay') as string
   const day = parseInt(dayRaw, 10)
   if (!day || day < 1 || day > 28) return { error: 'Please enter a day between 1 and 28.' }
+  const off = await saveAppSetting('retainer_invoice_reminder', formData.get('reminderOff') ? 'off' : 'on')
+  if ('error' in off && off.error) return off
   return saveAppSetting('retainer_invoice_day', String(day))
 }
 
