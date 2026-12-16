@@ -10,8 +10,8 @@ import { attachmentKind, type AttachmentFrame, type AttachmentKind, type ChatAtt
 //    to go into a portal without being sent anywhere twice, and
 //  - makes the small JPEGs the model looks at: the photo scaled down, or
 //    frames spread across a video. Done here because the file is already
-//    here; on the server it would mean downloading a 2 GB master to run
-//    ffmpeg on it.
+//    here. If this browser cannot open it (or stalls), the server reads the
+//    frames from the uploaded copy instead (lib/tui/server-frames.ts).
 //
 // State is module-level, like the conversation in TuiThread, so an upload
 // keeps going (and keeps reporting) while Arlo clicks through to another page.
@@ -37,6 +37,8 @@ export type Staged = {
   frames?: AttachmentFrame[]
   noPreview?: boolean
   previewing: boolean
+  /** The browser could not open it, so the server reads frames once it is uploaded. */
+  serverFrames?: 'waiting' | 'running'
 }
 
 const items = new Map<string, Staged>()
@@ -147,8 +149,15 @@ async function upload(localId: string) {
       body: JSON.stringify({ id: data.id }),
     })
     if (items.has(localId)) patch(localId, { status: 'ready', progress: 1 })
+    void framesFromServer(localId)
   } catch (e) {
-    if (items.has(localId)) patch(localId, { status: 'failed', error: (e as Error).message })
+    if (!items.has(localId)) return
+    const waiting = items.get(localId)!.serverFrames
+    patch(localId, {
+      status: 'failed',
+      error: (e as Error).message,
+      ...(waiting ? { serverFrames: undefined, noPreview: true, previewing: false } : {}),
+    })
   }
 }
 
@@ -225,7 +234,39 @@ async function preview(localId: string) {
       patch(localId, { ...(await videoFrames(it.file)), previewing: false })
     }
   } catch {
-    patch(localId, { noPreview: true, previewing: false })
+    // Still previewing: the server takes over once the upload lands.
+    patch(localId, { serverFrames: 'waiting' })
+    void framesFromServer(localId)
+  }
+}
+
+// Frames from the uploaded copy, for a file this browser could not open.
+// Runs once both the preview has failed and the upload is in.
+async function framesFromServer(localId: string) {
+  const it = items.get(localId)
+  if (!it || it.serverFrames !== 'waiting' || it.status !== 'ready' || !it.id) return
+  patch(localId, { serverFrames: 'running' })
+  try {
+    const res = await fetch('/api/ai/attachments/frames', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: it.id }),
+    })
+    const data = await res.json().catch(() => ({}))
+    const frames: AttachmentFrame[] = Array.isArray(data.frames) ? data.frames : []
+    if (!res.ok || !frames.length) throw new Error(data.error || 'No frames')
+    if (!items.has(localId)) return
+    patch(localId, {
+      width: data.width,
+      height: data.height,
+      duration: data.duration,
+      frames,
+      thumb: `data:image/jpeg;base64,${frames[0].data}`,
+      serverFrames: undefined,
+      previewing: false,
+    })
+  } catch {
+    if (items.has(localId)) patch(localId, { serverFrames: undefined, noPreview: true, previewing: false })
   }
 }
 
@@ -301,9 +342,13 @@ export function rememberedFrames(id: string) {
 
 /** Waits until every staged file has an id and its preview, so the message can go. */
 export async function settleForSend(list: Staged[]): Promise<Staged[]> {
-  const deadline = Date.now() + 30000
-  while (Date.now() < deadline) {
+  const start = Date.now()
+  for (;;) {
     const now = list.map((s) => items.get(s.localId) ?? s)
+    // 30s for the browser's own previews; a file waiting on the server's
+    // frames has to finish uploading first, so it gets up to 5 minutes.
+    const limit = now.some((s) => s.serverFrames && s.status !== 'failed') ? 300000 : 30000
+    if (Date.now() - start > limit) break
     if (now.every((s) => s.status === 'failed' || (s.id && !s.previewing))) return now
     await new Promise((r) => setTimeout(r, 150))
   }

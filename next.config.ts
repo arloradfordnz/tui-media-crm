@@ -69,6 +69,17 @@ const nextConfig: NextConfig = {
     "**/*": REACT_PDF_ONLY,
   },
 
+  // ── ffmpeg, for one route only ───────────────────────────────────────────
+  // Tui reads frames on the server from a dropped video the browser could not
+  // open (lib/tui/server-frames.ts). ffmpeg-static resolves its binary from
+  // its own folder at runtime, so it stays unbundled, and the binary itself
+  // (~45MB, never require()d, so never traced) is added to that one function
+  // and no other.
+  serverExternalPackages: ['ffmpeg-static'],
+  outputFileTracingIncludes: {
+    '/api/ai/attachments/frames': ['./node_modules/ffmpeg-static/ffmpeg'],
+  },
+
   // Dev only: lets the preview browser pane, which reaches the server as
   // 127.0.0.1, hydrate. Ignored in production builds.
   allowedDevOrigins: ['127.0.0.1'],

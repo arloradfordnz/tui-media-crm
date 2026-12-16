@@ -39,6 +39,8 @@ colour in this?" works, and so does "put this in Harbour's portal under Brand
 Film as a first cut": you get a Send button, then it lands in the portal and
 the client gets the usual delivery email (say "don't tell them yet" to skip
 it). Photos can also go to a client's Photos gallery. It can't hear audio.
+If the browser can't open a file (a ProRes master, say), Tui reads the frames
+from the uploaded copy instead, so it takes until the upload finishes.
 Keep the tab open until a big video finishes uploading. Files you drop in but
 never use are deleted after three days.
 

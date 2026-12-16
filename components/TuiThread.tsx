@@ -1288,6 +1288,7 @@ function KindIcon({ kind, className }: { kind: AttachmentKind; className?: strin
 
 function uploadLine(it: Staged) {
   if (it.status === 'failed') return it.error || 'Upload failed'
+  if (it.status === 'ready' && it.serverFrames) return 'Reading frames...'
   if (it.status === 'ready') return `${formatBytes(it.size)} · uploaded`
   if (it.status === 'registering') return 'Starting...'
   return `Uploading ${Math.round(it.progress * 100)}%`
