@@ -54,6 +54,24 @@ const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv)$/i
  * approving it, which Arlo treats as the same thing: you do not take the file
  * away if you are not happy with it. `how` only changes the wording Arlo sees.
  */
+// Whether this job already sent one of these emails in the last couple of
+// hours. A client working through a batch (downloading 58 clips one after
+// another, each of which approves itself) used to send 58 "approved" emails
+// to them and 58 to Arlo. Now the first one goes and the rest of the run is
+// quiet: every approval is still recorded on the job and in the activity feed.
+const EMAIL_QUIET_MS = 2 * 60 * 60 * 1000
+async function emailedRecently(admin: Admin, jobId: string, types: string[]) {
+  const { data } = await admin
+    .from('email_logs')
+    .select('id')
+    .eq('job_id', jobId)
+    .in('type', types)
+    .eq('status', 'sent')
+    .gte('created_at', new Date(Date.now() - EMAIL_QUIET_MS).toISOString())
+    .limit(1)
+  return (data ?? []).length > 0
+}
+
 async function finishApproval(
   admin: Admin,
   { job, file, jobId, how, alsoIds, label }: {
@@ -78,13 +96,16 @@ async function finishApproval(
   const fileName = label || file.original_name || 'a delivery file'
   const clientRel = job.clients as unknown as { name: string; email: string | null }
 
-  await Promise.all([
+  const [, , adminViewing, quiet] = await Promise.all([
     admin.from('jobs').update({ status: 'approved' }).eq('id', jobId),
-    admin.from('activities').insert({ action: 'delivery_approved', details: how === 'download' ? 'Delivery approved automatically: the client downloaded it' : 'Client approved delivery', job_id: jobId, client_id: job.client_id }),
-    admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `Client downloaded a cut for "${job.name}", so it was approved automatically` : `Client approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id }),
+    admin.from('activities').insert({ action: 'delivery_approved', details: how === 'download' ? `Delivery approved automatically: the client downloaded "${fileName}"` : `Client approved "${fileName}"`, job_id: jobId, client_id: job.client_id }),
+    isAdminViewing(),
+    emailedRecently(admin, jobId, ['approval', 'admin_delivery_approved']),
   ])
 
-  const adminViewing = await isAdminViewing()
+  // One notification and one pair of emails per run of approvals (above).
+  if (quiet) return
+  await admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `Client downloaded a cut for "${job.name}", so it was approved automatically` : `Client approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id })
   if (!adminViewing) {
     await Promise.all([
       clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId) : Promise.resolve(),
@@ -317,11 +338,13 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
 
   const fileName = file.original_name || 'a delivery file'
   const clientRel = job.clients as unknown as { name: string } | null
+  // An auto-approval has already notified (once per run, above). Otherwise
+  // one notification and email per run of downloads, not one per file.
+  const quiet = autoApprove || await emailedRecently(admin, jobId, ['admin_file_downloaded'])
   await Promise.all([
     admin.from('activities').insert({ action: 'delivery_downloaded', details: `Client downloaded "${fileName}"`, job_id: jobId, client_id: job.client_id }),
-    admin.from('notifications').insert({ title: 'File Downloaded', message: `Client downloaded "${fileName}" for "${job.name}"`, type: 'delivery_downloaded', job_id: jobId, client_id: job.client_id }),
-    // The approval email already says it was downloaded; a second one is noise.
-    autoApprove ? Promise.resolve() : sendAdminFileDownloadedEmail(clientRel?.name || 'Your client', job.name, fileName, jobId, job.client_id),
+    quiet ? Promise.resolve() : admin.from('notifications').insert({ title: 'File Downloaded', message: `Client downloaded "${fileName}" for "${job.name}"`, type: 'delivery_downloaded', job_id: jobId, client_id: job.client_id }),
+    quiet ? Promise.resolve() : sendAdminFileDownloadedEmail(clientRel?.name || 'Your client', job.name, fileName, jobId, job.client_id),
   ])
   return autoApprove ? { approved: true } : undefined
 }
