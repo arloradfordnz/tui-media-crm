@@ -220,4 +220,5 @@
 // 3.62.0 — Raw files: upload with the version set to Raw Files and the portal shows them as a compact grid of small tiles (videos play in the viewer), with Select and Download all, and no Approve or reminders. The portal is faster with lots of files: download links are signed without the AWS SDK and stay the same for a day so thumbnails cache, videos only load near the screen and show a poster frame (grabbed at upload, and backfilled for existing videos), and past four files a deliverable shows the rest behind Show all.
 // 3.63.0 — Drop photos, videos and files into Tui (drag, paperclip or paste). They upload as soon as they're dropped, Tui can look at them (the photo, or frames through a video, read by Sonnet) and give notes, and it can put them in a client's portal under a job's deliverable or in their Photos, behind a Send button. Unused drops are cleared after three days.
 // 3.63.1 — When the browser can't open a dropped video or photo, the server reads the frames from the uploaded copy with ffmpeg (and makes the portal poster), so Tui still sees it.
-export const APP_VERSION = '3.63.1'
+// 3.63.2 — A client approving or downloading a batch of files sends one approved email (to them and to Arlo) per job every two hours, not one per file: 58 clips downloaded in a row had sent 58 of each.
+export const APP_VERSION = '3.63.2'
