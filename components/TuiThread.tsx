@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send, ChevronDown } from 'lucide-react'
+import { ArrowUp, X, Clock, ExternalLink, Check, AlertTriangle, ShieldAlert, Search, ListChecks, Send, ChevronDown, Paperclip, Play, FileText, ImageIcon, Upload } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { ThreadMessage } from '@/lib/tui/thread'
@@ -12,6 +12,8 @@ import AskSheet, { formatAnswers } from './AskSheet'
 import { renderMarkdown } from './chat-markup'
 import InvoiceCard from './InvoiceCard'
 import type { InvoicePreview } from '@/lib/tui/invoice-preview'
+import { formatBytes, formatDuration, type AttachmentKind, type ChatAttachment } from '@/lib/tui/attachments'
+import { stageFiles, composerItems, removeStaged, clearComposer, settleForSend, toChatAttachment, rememberedFrames, getStaged, useAttachmentStore, type Staged } from '@/lib/tui/attachment-client'
 
 // The one Tui surface. Before this component there were two — an AiChat widget
 // behind ⌘K with its own empty in-memory history, and a TuiPanel on the home
@@ -51,6 +53,9 @@ type Confirm = { fingerprint: string; action: string; tone?: 'go' | 'danger' }
 
 type Ask = { id: string; questions: AskQuestion[]; answered?: boolean }
 
+/** A file sent with a message: what the model was told, plus a thumbnail. */
+type MsgFile = Omit<ChatAttachment, 'frames'> & { localId?: string; thumb?: string }
+
 type Message = {
   role: 'user' | 'assistant'
   content: string
@@ -61,6 +66,8 @@ type Message = {
   ask?: Ask
   /** Xero invoices as they stand after this turn, drawn as cards. */
   invoices?: InvoicePreview[]
+  /** Files Arlo dropped in with this message. */
+  files?: MsgFile[]
 }
 
 export type TuiVariant = 'panel' | 'page' | 'overlay'
@@ -117,8 +124,9 @@ function writeStore(key: string, messages: Message[]) {
 // Collapse consecutive same-role messages into one. The thread can hold
 // several assistant bubbles in a row now, and the Messages API requires the
 // roles to alternate.
-function mergeRoles(msgs: Message[]): { role: 'user' | 'assistant'; content: string }[] {
-  const out: { role: 'user' | 'assistant'; content: string }[] = []
+type OutMessage = { role: 'user' | 'assistant'; content: string; files?: MsgFile[] }
+function mergeRoles(msgs: Message[]): OutMessage[] {
+  const out: OutMessage[] = []
   for (const m of msgs) {
     // A turn that only asked questions has no prose, but the model still needs
     // to see what it asked, or the tapped answers arrive with no context.
@@ -126,10 +134,44 @@ function mergeRoles(msgs: Message[]): { role: 'user' | 'assistant'; content: str
       ? m.ask.questions.map((q) => `${q.question} (options: ${q.options.map((o) => o.label).join(' / ')})`).join('\n')
       : ''
     const content = [m.content.trim(), asked].filter(Boolean).join('\n\n')
-    if (!content) continue
+    const files = m.role === 'user' && m.files?.length ? m.files : undefined
+    if (!content && !files) continue
     const last = out[out.length - 1]
-    if (last && last.role === m.role) last.content += `\n\n${content}`
-    else out.push({ role: m.role, content })
+    if (last && last.role === m.role) {
+      last.content = [last.content, content].filter(Boolean).join('\n\n')
+      if (files) last.files = [...(last.files ?? []), ...files]
+    } else out.push({ role: m.role, content, ...(files ? { files } : {}) })
+  }
+  return out
+}
+
+// Pictures cost request size (Vercel stops a request at 4.5 MB), so they go
+// newest first until the budget is spent: everything Arlo just dropped in,
+// then the files from the last couple of exchanges so a follow-up question
+// about them still has something to look at. Older files are named only.
+const PICTURE_CHARS = 3_400_000
+const PICTURE_COUNT = 60
+const PICTURE_RECENT = 6
+function withPictures(history: OutMessage[], fresh: Map<string, ChatAttachment>) {
+  let chars = PICTURE_CHARS
+  let count = PICTURE_COUNT
+  const out = history.map((m) => ({ role: m.role, content: m.content, attachments: undefined as ChatAttachment[] | undefined }))
+  for (let i = history.length - 1; i >= 0; i--) {
+    const files = history[i].files
+    if (!files?.length) continue
+    const recent = history.length - i <= PICTURE_RECENT
+    out[i].attachments = files.map((f) => {
+      const { localId: _l, thumb: _t, ...meta } = f
+      void _l; void _t
+      const frames = recent ? (fresh.get(f.id)?.frames ?? rememberedFrames(f.id)) : undefined
+      const size = (frames ?? []).reduce((n, fr) => n + fr.data.length, 0)
+      if (frames?.length && size <= chars && frames.length <= count) {
+        chars -= size
+        count -= frames.length
+        return { ...meta, frames }
+      }
+      return meta
+    })
   }
   return out
 }
@@ -210,7 +252,14 @@ export default function TuiThread({
   const [openAsk, setOpenAsk] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const router = useRouter()
+  // Files: re-render as uploads move, and show the drop overlay while files
+  // are dragged over the chat (a counter, because dragleave fires for every
+  // child the pointer crosses).
+  useAttachmentStore()
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
 
   // An ephemeral mount is seeded by definition — with nothing.
   const seeded = ephemeral || initialThread !== undefined
@@ -399,14 +448,16 @@ export default function TuiThread({
   // dropping it; it is sent as soon as the current turn finishes.
   function submit(text: string) {
     const t = text.trim()
-    if (!t) return
+    const hasFiles = composerItems(storeKey).some((s) => s.status !== 'failed')
+    if (!t && !hasFiles) return
     if (isClear(t) && !getSnapshot().loading) {
       setInput('')
       void clearChat()
       return
     }
     if (getSnapshot().loading) {
-      liveSet(storeKey, { queued: [...(getSnapshot().queued ?? []), t] })
+      // Files stay in the composer and go with the queued message.
+      liveSet(storeKey, { queued: [...(getSnapshot().queued ?? []), t || 'See attached.'] })
       setInput('')
       return
     }
@@ -429,16 +480,17 @@ export default function TuiThread({
   }
 
   async function sendMessage(text: string, approvals: string[] = [], keepInput = false) {
-    if (!text.trim() || loading) return
+    if (loading) return
+    // Whatever is sitting in the composer goes with this message.
+    const staged = composerItems(storeKey).filter((s) => s.status !== 'failed')
+    if (!text.trim() && !staged.length) return
+    if (staged.length || composerItems(storeKey).length) clearComposer(storeKey)
 
-    const userMsg: Message = { role: 'user', content: text.trim() }
+    const toFile = (s: Staged): MsgFile => ({ ...toChatAttachment({ ...s, id: s.id ?? s.localId }, false), localId: s.localId, thumb: s.thumb })
+    const userMsg: Message = { role: 'user', content: text.trim(), ...(staged.length ? { files: staged.map(toFile) } : {}) }
     // Anything typed answers (or moves past) any question still open, so its
     // Answer button should not linger above the new turn.
     setOpenAsk(null)
-    // One turn can be several bubbles here but is one assistant turn to the
-    // API, which requires the roles to alternate — so consecutive bubbles are
-    // rejoined before they go back out.
-    const history = mergeRoles([...getSnapshot().messages, userMsg].slice(-HISTORY_CAP))
     setMessages((prev) => [
       ...prev.map((m) => (m.ask && !m.ask.answered ? { ...m, ask: { ...m.ask, answered: true } } : m)),
       userMsg,
@@ -447,6 +499,27 @@ export default function TuiThread({
     if (!keepInput) setInput('')
     setLoading(true)
     setHasChatted(true)
+
+    // Files need their server id (a moment) and their pictures (a second or
+    // two for a long video) before the message can go. Not the upload: that
+    // carries on in the background and only matters for upload_to_portal.
+    const fresh = new Map<string, ChatAttachment>()
+    let sentMsg = userMsg
+    if (staged.length) {
+      const settled = (await settleForSend(staged)).filter((s) => s.id && s.status !== 'failed')
+      for (const s of settled) fresh.set(s.id!, toChatAttachment(s, true))
+      const files = settled.map(toFile)
+      sentMsg = { ...userMsg, files }
+      const firstLocal = staged[0].localId
+      setMessages((prev) => prev.map((m) => (m.role === 'user' && m.files?.[0]?.localId === firstLocal ? { ...m, files } : m)))
+    }
+
+    // One turn can be several bubbles here but is one assistant turn to the
+    // API, which requires the roles to alternate — so consecutive bubbles are
+    // rejoined before they go back out. The placeholder bubble is left off.
+    const msgs = getSnapshot().messages
+    const before = msgs.slice(0, msgs.length - 2)
+    const history = withPictures(mergeRoles([...before, sentMsg].slice(-HISTORY_CAP)), fresh)
 
     // Pending buffer + rAF-driven typewriter so streamed text reveals smoothly
     // instead of jumping in bursts. Only prose goes through here — receipts and
@@ -750,6 +823,15 @@ export default function TuiThread({
     )
   }
 
+  const staged = composerItems(storeKey)
+  const hasDraggedFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+  function addFiles(list: FileList | File[] | null | undefined) {
+    const files = Array.from(list ?? [])
+    if (!files.length) return
+    stageFiles(storeKey, files)
+    inputRef.current?.focus()
+  }
+
   const containerStyle =
     variant === 'page'
       ? { height: '100%', width: '100%' }
@@ -765,7 +847,30 @@ export default function TuiThread({
       // Read by the phone rules in globals.css: the Today panel folds down to
       // just its message box until there is a conversation to show.
       data-variant={variant}
-      data-empty={messages.length === 0 ? '' : undefined}
+      data-empty={messages.length === 0 && staged.length === 0 ? '' : undefined}
+      onDragEnter={(e) => {
+        if (!hasDraggedFiles(e)) return
+        e.preventDefault()
+        dragDepth.current++
+        setDragging(true)
+      }}
+      onDragOver={(e) => {
+        if (!hasDraggedFiles(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(e) => {
+        if (!hasDraggedFiles(e)) return
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDragging(false)
+      }}
+      onDrop={(e) => {
+        if (!hasDraggedFiles(e)) return
+        e.preventDefault()
+        dragDepth.current = 0
+        setDragging(false)
+        addFiles(e.dataTransfer.files)
+      }}
       style={{
         ...containerStyle,
         /* The overlay floats over the page, so it keeps a hairline to separate
@@ -833,6 +938,12 @@ export default function TuiThread({
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className="max-w-[85%] space-y-1.5">
                 {startsRun && (runIsLive || runReceipts.length > 0) && <TuiActivity receipts={runReceipts} live={runIsLive} />}
+
+                {m.files && m.files.length > 0 && (
+                  <div className="tui-files">
+                    {m.files.map((f, fi) => <SentFile key={f.id + fi} file={f} />)}
+                  </div>
+                )}
 
                 {m.content && (
                   <div
@@ -988,17 +1099,46 @@ export default function TuiThread({
           their height from one variable, so they are the same control height
           by construction. */}
       <div className="tui-composer">
+        {staged.length > 0 && (
+          <div className="tui-chips">
+            {staged.map((it) => (
+              <StagedChip key={it.localId} item={it} onRemove={() => removeStaged(storeKey, it.localId)} />
+            ))}
+          </div>
+        )}
         <form onSubmit={(e) => { e.preventDefault(); submit(input) }} className="tui-composer-row">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => { addFiles(e.target.files); e.target.value = '' }}
+          />
+          <button
+            type="button"
+            className="tui-attach-btn"
+            onClick={() => fileRef.current?.click()}
+            aria-label="Attach photos, videos or files"
+            title="Attach photos, videos or files (or drop them here)"
+          >
+            <Paperclip className="w-[18px] h-[18px]" />
+          </button>
           <input
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={loading ? 'Type your next message...' : 'Ask the assistant...'}
+            onPaste={(e) => {
+              if (e.clipboardData?.files?.length) {
+                e.preventDefault()
+                addFiles(e.clipboardData.files)
+              }
+            }}
+            placeholder={loading ? 'Type your next message...' : staged.length ? 'Say what to do with them...' : 'Ask, or drop in photos and videos...'}
             className="field-input tui-composer-input"
           />
           <button
             type="submit"
-            disabled={!input.trim()}
+            disabled={!input.trim() && !staged.some((x) => x.status !== 'failed')}
             className="btn-primary tui-composer-send"
             aria-label={loading ? 'Queue message' : 'Send'}
           >
@@ -1006,6 +1146,14 @@ export default function TuiThread({
           </button>
         </form>
       </div>
+
+      {dragging && (
+        <div className="tui-drop" aria-hidden="true">
+          <Upload className="w-6 h-6" style={{ color: 'var(--accent)' }} />
+          <span>Drop to attach</span>
+          <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>Tui can look at photos and video, or put them in a client&apos;s portal</span>
+        </div>
+      )}
 
       {openAskData && (
         <AskSheet
@@ -1129,3 +1277,73 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   )
 }
 
+
+// ── Files ───────────────────────────────────────────────────────────────
+
+function KindIcon({ kind, className }: { kind: AttachmentKind; className?: string }) {
+  if (kind === 'video') return <Play className={className} />
+  if (kind === 'image') return <ImageIcon className={className} />
+  return <FileText className={className} />
+}
+
+function uploadLine(it: Staged) {
+  if (it.status === 'failed') return it.error || 'Upload failed'
+  if (it.status === 'ready') return `${formatBytes(it.size)} · uploaded`
+  if (it.status === 'registering') return 'Starting...'
+  return `Uploading ${Math.round(it.progress * 100)}%`
+}
+
+// One file waiting in the composer: its picture, name, upload progress and a
+// way to take it back out.
+function StagedChip({ item, onRemove }: { item: Staged; onRemove: () => void }) {
+  return (
+    <div className="tui-chip" data-failed={item.status === 'failed' ? '' : undefined}>
+      <div className="tui-chip-thumb">
+        {item.thumb
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={item.thumb} alt="" />
+          : <KindIcon kind={item.kind} className="w-4 h-4" />}
+        {item.status !== 'ready' && item.status !== 'failed' && (
+          <span className="tui-progress"><span style={{ width: `${Math.max(4, item.progress * 100)}%` }} /></span>
+        )}
+      </div>
+      <div className="tui-chip-text">
+        <span className="tui-chip-name" title={item.name}>{item.name}</span>
+        <span className="tui-chip-sub" style={item.status === 'failed' ? { color: 'var(--danger)' } : undefined}>
+          {item.kind === 'video' && item.duration ? `${formatDuration(item.duration)} · ` : ''}{uploadLine(item)}
+        </span>
+      </div>
+      <button type="button" className="tui-chip-x" onClick={onRemove} aria-label={`Remove ${item.name}`}>
+        <X className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  )
+}
+
+// A file in the thread, above the message it came with. While its upload is
+// still going in this tab, the bar shows how far.
+function SentFile({ file }: { file: MsgFile }) {
+  const live = file.localId ? getStaged(file.localId) : undefined
+  const thumb = live?.thumb ?? file.thumb
+  const uploading = live && live.status !== 'ready' && live.status !== 'failed'
+  return (
+    <div className="tui-file" title={file.name}>
+      {thumb ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={thumb} alt={file.name} />
+      ) : (
+        <>
+          <KindIcon kind={file.kind} className="w-5 h-5" />
+          <span className="tui-file-name">{file.name}</span>
+        </>
+      )}
+      {file.kind === 'video' && (
+        <span className="tui-file-badge"><Play className="w-2.5 h-2.5" fill="currentColor" />{file.duration ? formatDuration(file.duration) : ''}</span>
+      )}
+      {uploading && <span className="tui-progress"><span style={{ width: `${Math.max(4, live.progress * 100)}%` }} /></span>}
+      {live?.status === 'failed' && (
+        <span className="tui-file-badge" style={{ background: 'var(--danger)' }}><AlertTriangle className="w-2.5 h-2.5" />failed</span>
+      )}
+    </div>
+  )
+}

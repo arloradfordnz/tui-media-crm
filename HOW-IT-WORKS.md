@@ -32,6 +32,16 @@ does:
    uploaded to the client portal, not job statuses, because statuses go stale
    and lie.
 
+**Photos and video.** Drag files onto either chat (or tap the paperclip, or
+paste). They start uploading straight away, and Tui gets a look at them: the
+photo itself, or frames spread through a video. So "what do you think of the
+colour in this?" works, and so does "put this in Harbour's portal under Brand
+Film as a first cut": you get a Send button, then it lands in the portal and
+the client gets the usual delivery email (say "don't tell them yet" to skip
+it). Photos can also go to a client's Photos gallery. It can't hear audio.
+Keep the tab open until a big video finishes uploading. Files you drop in but
+never use are deleted after three days.
+
 **What stops it going wrong.** Anything destructive — voiding or deleting a
 Xero invoice, removing a payment, deleting a job — is refused by the code
 before the model ever runs it. You get a Confirm button, and only that tap

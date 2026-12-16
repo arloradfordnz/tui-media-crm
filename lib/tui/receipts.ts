@@ -125,6 +125,7 @@ const TOOL_VERBS: Record<string, string> = {
   create_proposal: 'Drafting proposal (takes a minute)',
   update_proposal: 'Updating proposal',
   create_deliverable: 'Adding deliverable',
+  upload_to_portal: 'Uploading to the portal',
   list_deliverables: 'Reading deliverables',
   get_dashboard_stats: 'Checking the numbers',
   ask_arlo: 'Asking you',
@@ -166,7 +167,7 @@ const TOOL_VERBS: Record<string, string> = {
 // The most identifying free-text argument, if the call has one. A receipt that
 // says `Searching clients — "hamilton"` is worth far more than one that says
 // `search_clients`, and IDs are noise, so only human-meaningful strings qualify.
-const DETAIL_KEYS = ['query', 'name', 'title', 'search', 'status', 'reference', 'destination']
+const DETAIL_KEYS = ['query', 'name', 'title', 'deliverable_title', 'search', 'status', 'reference', 'destination']
 
 export function toolLabel(name: string, input: Record<string, unknown>): string {
   // A new client and their first job are one call now, so one receipt says both.

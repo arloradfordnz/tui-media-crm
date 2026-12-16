@@ -20,6 +20,7 @@ import { normalizeBrand, resolveBrand, brandIdentity } from '@/lib/brand'
 import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 import { nzDay, addDays } from '@/lib/format'
+import { uploadToPortal, describeUpload, VERSION_LABELS } from '@/lib/tui/portal-upload'
 
 // Tool definitions + executor for the Tui assistant (app/api/ai/chat). Every
 // side effect goes through here, so a job Tui marks "delivered" behaves
@@ -82,7 +83,7 @@ export const MUTATING_TOOLS = new Set([
   'create_document', 'delete_document', 'delete_client', 'crm_write',
   'create_contract', 'update_contract',
   'create_proposal', 'update_proposal',
-  'create_deliverable',
+  'create_deliverable', 'upload_to_portal',
   'create_todo', 'complete_todo',
   'create_xero_contact', 'update_xero_contact', 'create_xero_invoice', 'approve_xero_invoice', 'send_xero_invoice', 'void_xero_invoice', 'delete_xero_invoice', 'update_xero_invoice', 'remove_xero_payment',
   'create_xero_repeating_invoice', 'update_xero_repeating_invoice', 'delete_xero_repeating_invoice',
@@ -120,6 +121,9 @@ export const CONFIRM_TOOLS = new Set([
   // record, and the worst case is a client getting a link they asked for.
   'send_proposal',
   'send_document_to_client',
+  // Files Arlo dropped in the chat becoming visible in a client's portal, and
+  // usually an email to the client with them.
+  'upload_to_portal',
   'void_xero_invoice',
   'delete_xero_invoice',
   'remove_xero_payment',
@@ -145,7 +149,7 @@ export function toolFingerprint(name: string, input: Record<string, unknown>): s
 // forward step Arlo asked for, so its card is green; the rest destroy
 // something and stay red.
 export function confirmTone(name: string): 'go' | 'danger' {
-  return name === 'send_xero_invoice' || name === 'send_proposal' || name === 'send_document_to_client' ? 'go' : 'danger'
+  return name === 'send_xero_invoice' || name === 'send_proposal' || name === 'send_document_to_client' || name === 'upload_to_portal' ? 'go' : 'danger'
 }
 
 const nzdFmt = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' })
@@ -188,6 +192,11 @@ async function describeAction(name: string, input: Record<string, unknown>): Pro
         const sign = data.doc_type === 'contract' ? ' to read and sign' : ''
         return `Email "${data.name}" to ${client.name}${client.email ? ` at ${client.email}` : ''}${sign}. It also appears in their portal.`
       } catch { return 'Email this document to the client.' }
+    }
+    case 'upload_to_portal': {
+      const sb = createAdminClient()
+      if (!sb) return 'Put these files in the client\'s portal.'
+      try { return await describeUpload(sb, input) } catch { return 'Put these files in the client\'s portal.' }
     }
     case 'void_xero_invoice': return `Void ${invoiceLabel(await xeroInvoice())}. Xero has no un-void.`
     case 'delete_xero_invoice': return `Delete ${invoiceLabel(await xeroInvoice())}. This can't be undone.`
@@ -784,6 +793,25 @@ export const TOOLS: Anthropic.Tool[] = [
         description: { type: 'string', description: 'Optional description of this deliverable' },
       },
       required: ['job_id', 'title'],
+    },
+  },
+  {
+    name: 'upload_to_portal',
+    description: "Put files Arlo attached in this chat into a client's portal, using the attachment_id from each [Attached ...] line. destination 'deliverable' (the default) files them under one of a job's deliverables, the way the job page's upload does: the client can watch, download and approve them (raw_files is download only, no approve). Pass deliverable_id (from list_deliverables), or job_id plus deliverable_title, which uses the job's deliverable with that title or makes it. destination 'photos' puts photos in the client's Photos gallery: photos only, no job, no email. Arlo gets a Send button first. Deliverable uploads email the client unless notify_client is false. If he hasn't said which job or deliverable and it isn't obvious from the client's open jobs, ask with ask_arlo before calling.",
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        attachment_ids: { type: 'array', items: { type: 'string' }, description: 'The attachment_id of every file to upload, from the [Attached ...] lines, in the order he wants them shown.' },
+        destination: { type: 'string', enum: ['deliverable', 'photos'], description: 'deliverable (default) or photos.' },
+        deliverable_id: { type: 'string', description: 'An existing deliverable, from list_deliverables or get_job.' },
+        job_id: { type: 'string', description: 'With deliverable_title, when there is no deliverable_id.' },
+        deliverable_title: { type: 'string', description: 'The deliverable to file them under on job_id, matched by title or made new, e.g. "Brand Film".' },
+        client_id: { type: 'string', description: 'Required for destination photos.' },
+        version_label: { type: 'string', enum: [...VERSION_LABELS], description: 'first_cut (default), revised_cut, final_delivery, or raw_files for footage they only download.' },
+        note: { type: 'string', description: "Optional note shown with the files in the portal, in Arlo's voice. Only what he asked to say." },
+        notify_client: { type: 'boolean', description: 'Defaults to true: the client gets the usual "new delivery" email. False when he says not to tell them yet.' },
+      },
+      required: ['attachment_ids'],
     },
   },
   {
@@ -2187,6 +2215,9 @@ export async function executeTool(
       if (error) return JSON.stringify({ error: error.message })
       return JSON.stringify({ success: true, deliverable: data })
     }
+
+    case 'upload_to_portal':
+      return uploadToPortal(supabase, input)
 
     case 'list_deliverables': {
       const { data, error } = await supabase

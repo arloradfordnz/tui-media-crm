@@ -12,7 +12,8 @@ import { recordPendingAction } from '@/lib/assistant-approvals'
 import { tidyPunctuation } from '@/lib/tui/text'
 import { listMemories, formatMemories } from '@/lib/ai-memory'
 import { noteForTool, joinTurnNotes } from '@/lib/tui/tool-notes'
-import { MODEL_FAST } from '@/lib/ai-models'
+import { MODEL_FAST, MODEL_SMART } from '@/lib/ai-models'
+import { attachmentMarker, formatDuration, type ChatAttachment } from '@/lib/tui/attachments'
 
 // The Tui assistant. Streams its reply, and runs tools (lib/ai-tools.ts) as it
 // goes.
@@ -197,6 +198,74 @@ function claimsUnfulfilledAction(text: string): boolean {
   return ACTION_CLAIM.test(trimmed)
 }
 
+// ── Attachments ──────────────────────────────────────────────────────────────
+//
+// Files dropped into the chat arrive as metadata plus, for photos and videos,
+// small JPEGs made in the browser (lib/tui/attachment-client.ts). Each file
+// becomes a marker line (its attachment_id, for upload_to_portal) and its
+// pictures, ahead of what Arlo typed. Checked here because the browser is
+// not trusted to keep the request sensible: at most 60 pictures, each a
+// plausible base64 JPEG of a sane size.
+const MAX_IMAGES = 60
+const MAX_IMAGE_CHARS = 900_000
+const B64 = /^[A-Za-z0-9+/]+=*$/
+
+function cleanAttachments(raw: unknown): ChatAttachment[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, 200).flatMap((a): ChatAttachment[] => {
+    if (!a || typeof a !== 'object') return []
+    const o = a as Record<string, unknown>
+    if (typeof o.id !== 'string' || typeof o.name !== 'string') return []
+    const kind = o.kind === 'video' || o.kind === 'image' ? o.kind : 'file'
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
+    const frames = Array.isArray(o.frames)
+      ? (o.frames as unknown[]).flatMap((f) => {
+          const fr = f as { t?: unknown; data?: unknown } | null
+          return fr && typeof fr.data === 'string' && fr.data.length < MAX_IMAGE_CHARS && B64.test(fr.data.slice(0, 200))
+            ? [{ t: typeof fr.t === 'number' ? fr.t : undefined, data: fr.data }]
+            : []
+        })
+      : undefined
+    return [{
+      id: o.id.slice(0, 64),
+      name: o.name.slice(0, 300),
+      mime: typeof o.mime === 'string' ? o.mime : '',
+      size: num(o.size) ?? 0,
+      kind,
+      width: num(o.width),
+      height: num(o.height),
+      duration: num(o.duration),
+      noPreview: o.noPreview === true,
+      frames,
+    }]
+  })
+}
+
+function markers(atts: ChatAttachment[]) {
+  return atts.map(attachmentMarker).join('\n')
+}
+
+// One user message, with its files, as Messages API content. `budget` is the
+// pictures still allowed in this request, shared across the history.
+function userContent(text: string, atts: ChatAttachment[], budget: { images: number }): Anthropic.MessageParam['content'] {
+  if (!atts.length) return text
+  const blocks: Anthropic.ContentBlockParam[] = []
+  for (const a of atts) {
+    const frames = (a.frames ?? []).slice(0, Math.max(0, budget.images))
+    budget.images -= frames.length
+    let line = attachmentMarker(a)
+    if (a.kind === 'video' && frames.length) {
+      line += ` Frames at ${frames.map((f) => formatDuration(f.t ?? 0)).join(', ')}, in order. No sound.`
+    } else if (!frames.length && a.kind !== 'file' && !a.noPreview) {
+      line += ' (Pictures not resent this turn; go by what you said about it before.)'
+    }
+    blocks.push({ type: 'text', text: line })
+    for (const f of frames) blocks.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } })
+  }
+  blocks.push({ type: 'text', text: text.trim() || '(No message, just the attachments.)' })
+  return blocks
+}
+
 // ── POST Handler ───────────────────────────────────────────────────────────────
 
 export async function POST(request: NextRequest) {
@@ -227,15 +296,29 @@ export async function POST(request: NextRequest) {
   const anthropic = new Anthropic({ apiKey })
   const supabase = await createServerSupabaseClient()
 
-  const apiMessages: Anthropic.MessageParam[] = messages.map((m: { role: string; content: string }) => ({
-    role: m.role as 'user' | 'assistant',
-    content: m.content,
-  }))
+  // Newest first, so a long history spends the picture budget on what Arlo
+  // just sent rather than on something from an hour ago.
+  const budget = { images: MAX_IMAGES }
+  const rawMessages = messages as { role: string; content: string; attachments?: unknown }[]
+  const parsedAtts = rawMessages.map((m) => (m.role === 'user' ? cleanAttachments(m.attachments) : []))
+  const apiMessages: Anthropic.MessageParam[] = new Array(rawMessages.length)
+  for (let i = rawMessages.length - 1; i >= 0; i--) {
+    const m = rawMessages[i]
+    apiMessages[i] = m.role === 'user'
+      ? { role: 'user', content: userContent(String(m.content ?? ''), parsedAtts[i], budget) }
+      : { role: 'assistant', content: String(m.content ?? '') }
+  }
+  // Pictures in this request: the turn needs a model that looks properly.
+  const hasPictures = budget.images < MAX_IMAGES
 
   // Log the inbound message into the shared thread, in parallel with
-  // building context so it costs no extra latency.
-  const lastUser = [...apiMessages].reverse().find((m) => m.role === 'user')
-  const inboundBody = typeof lastUser?.content === 'string' ? lastUser.content : null
+  // building context so it costs no extra latency. Files are logged as their
+  // marker lines, so Telegram and the next turn know what was attached.
+  const lastUserIndex = rawMessages.map((m) => m.role).lastIndexOf('user')
+  const lastUser = lastUserIndex >= 0 ? rawMessages[lastUserIndex] : null
+  const inboundBody = lastUser
+    ? [String(lastUser.content ?? '').trim(), markers(parsedAtts[lastUserIndex])].filter(Boolean).join('\n') || null
+    : null
 
   const [dynamicContext] = await Promise.all([
     getDynamicContext(supabase),
@@ -312,11 +395,15 @@ export async function POST(request: NextRequest) {
             // keeps a routine reply as quick as 4.5's was. Thinking blocks
             // ride along in finalMessage.content and are echoed back
             // unchanged with the tool results below, as the API requires.
-            model: MODEL_FAST,
-            output_config: { effort: 'low' },
+            //
+            // A turn with photos or video frames in it goes to Sonnet instead:
+            // "what do you think of this cut" is judgement about framing,
+            // colour and pacing, which is worth the extra few cents.
+            model: hasPictures ? MODEL_SMART : MODEL_FAST,
+            output_config: { effort: hasPictures ? 'medium' : 'low' },
             // Thinking draws from the same budget as the reply, so the old
             // 1024 ceiling could cut an answer off after a long think.
-            max_tokens: 4096,
+            max_tokens: hasPictures ? 8192 : 4096,
             system: systemBlocks,
             messages: currentMessages,
             tools: cachedTools,

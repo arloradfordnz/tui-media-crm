@@ -5,6 +5,9 @@ import { MUTATING_TOOLS, executeTool } from '@/lib/ai-tools'
 import { consumeApprovalByFingerprint } from '@/lib/assistant-approvals'
 import { encodeEvent, toolLabel, summariseResult, type TuiEvent } from '@/lib/tui/receipts'
 
+// upload_to_portal can wait on a big video still going up from the browser.
+export const maxDuration = 300
+
 // Running a confirmed action, without the model.
 //
 // The Confirm button used to post "Yes — go ahead." into the chat with the
@@ -74,10 +77,13 @@ export async function POST(request: NextRequest) {
           parsed = JSON.parse(result) as Record<string, unknown>
         } catch { /* non-JSON result */ }
 
+        const n = typeof parsed.uploaded === 'number' ? parsed.uploaded : 0
         const text = ok
           ? typeof parsed.sent_to === 'string'
             ? `Sent ${parsed.invoice_number ?? 'it'} to ${parsed.sent_to}.`
-            : 'Done.'
+            : n && typeof parsed.where === 'string'
+              ? `${n === 1 ? 'It\'s' : `All ${n} are`} in ${parsed.where}.${typeof parsed.emailed === 'string' ? ` Emailed ${parsed.emailed}.` : typeof parsed.note === 'string' ? ` ${parsed.note}` : ''}`
+              : 'Done.'
           : `That didn't go through. ${typeof parsed.error === 'string' ? parsed.error : 'Xero refused it.'}`
 
         send({ t: 'text', v: text })

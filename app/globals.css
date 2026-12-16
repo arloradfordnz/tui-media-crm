@@ -3457,6 +3457,7 @@ td.tx-col-ref { max-width: 140px; overflow: hidden; text-overflow: ellipsis; whi
    the /dashboard/tui page and the ⌘K overlay. */
 
 .tui-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3520,6 +3521,141 @@ td.tx-col-ref { max-width: 140px; overflow: hidden; text-overflow: ellipsis; whi
   padding: 0;
   gap: 0;
   border-radius: var(--r-pill);
+}
+
+/* ── Files in the Tui chat ───────────────────────────────────
+   The paperclip sits left of the field at the field's height, quiet until
+   hovered. Staged files are a row of chips above the field; sent ones are a
+   row of thumbnails above the message they came with. Dropping files
+   anywhere on the chat shows the dashed overlay. */
+.tui-attach-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tui-control-h);
+  height: var(--tui-control-h);
+  border-radius: var(--r-pill);
+  color: var(--text-secondary);
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tui-attach-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.tui-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  scrollbar-width: none;
+}
+.tui-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 5px 6px 5px 5px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--bg-border);
+}
+.tui-chip[data-failed] { border-color: var(--danger); }
+.tui-chip-thumb {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+.tui-chip-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.tui-chip-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tui-chip-name { font-size: 12px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tui-chip-sub { font-size: 11px; color: var(--text-tertiary); white-space: nowrap; }
+.tui-chip-x {
+  flex: none;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  color: var(--text-tertiary);
+}
+.tui-chip-x:hover { color: var(--text-primary); background: var(--bg-surface); }
+.tui-progress {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.tui-progress > span { display: block; height: 100%; background: var(--accent); transition: width 0.2s linear; }
+.tui-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.tui-file {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+}
+.tui-file img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tui-file .tui-progress { top: 5px; bottom: auto; }
+.tui-file-name {
+  max-width: 76px;
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tui-file-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+}
+.tui-drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--bg-surface) 95%, transparent);
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  pointer-events: none;
 }
 
 /* The composer is a touch target on a phone, where 46px is under the 44pt

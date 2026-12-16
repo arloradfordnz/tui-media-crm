@@ -29,6 +29,9 @@ const RETAIN_DAYS = 60
 // that costs more than the storage — so those get a longer rope instead.
 const RETAIN_DAYS_UNRESOLVED = 120
 
+// Chat attachments nobody used (see the tui_attachments migration).
+const STRAY_DAYS = 3
+
 function getServiceClient() {
   const client = createAdminClient()
   if (!client) throw new Error('Supabase service role credentials missing')
@@ -87,9 +90,19 @@ export async function GET(req: NextRequest) {
   // looks like a URL is not ours to delete.
   const targets = [...byId.values()].filter((f) => f.file_name && !/^https?:\/\//.test(f.file_name))
 
+  // Files dropped into the Tui chat that were never put anywhere
+  // (tui_attachments). Three days is plenty to say what to do with them.
+  const { data: strays } = await supabase
+    .from('tui_attachments')
+    .select('id, storage_key, size')
+    .is('used_at', null)
+    .lt('created_at', new Date(now - STRAY_DAYS * 86400000).toISOString())
+    .limit(500)
+
   if (dryRun) {
     return NextResponse.json({
       dryRun: true,
+      strayChatFiles: (strays ?? []).length,
       count: targets.length,
       freedMB: Math.round(targets.reduce((sum, f) => sum + (f.size ?? 0), 0) / 1e6),
       files: targets.map((f) => ({ id: f.id, key: f.file_name, created_at: f.created_at, status: f.delivery_status })),
@@ -130,12 +143,26 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  let straysCleared = 0
+  for (const a of strays ?? []) {
+    try {
+      await deleteObject(a.storage_key)
+      await deleteObject(thumbKey(a.storage_key)).catch(() => {})
+      await supabase.from('tui_attachments').delete().eq('id', a.id)
+      straysCleared++
+      freedBytes += a.size ?? 0
+    } catch (e) {
+      failed.push({ id: a.id, error: (e as Error).message })
+    }
+  }
+
   if (archived.length) {
     console.log(`[retention] archived ${archived.length} old deliveries, freed ~${(freedBytes / 1e9).toFixed(2)} GB`)
   }
 
   return NextResponse.json({
     archived: archived.length,
+    strayChatFiles: straysCleared,
     freedMB: Math.round(freedBytes / 1e6),
     failed,
   })
