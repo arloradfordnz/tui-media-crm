@@ -221,4 +221,5 @@
 // 3.63.0 — Drop photos, videos and files into Tui (drag, paperclip or paste). They upload as soon as they're dropped, Tui can look at them (the photo, or frames through a video, read by Sonnet) and give notes, and it can put them in a client's portal under a job's deliverable or in their Photos, behind a Send button. Unused drops are cleared after three days.
 // 3.63.1 — When the browser can't open a dropped video or photo, the server reads the frames from the uploaded copy with ffmpeg (and makes the portal poster), so Tui still sees it.
 // 3.63.2 — A client approving or downloading a batch of files sends one approved email (to them and to Arlo) per job every two hours, not one per file: 58 clips downloaded in a row had sent 58 of each.
-export const APP_VERSION = '3.63.2'
+// 3.63.3 — Approving or downloading a Final Delivery no longer tells the client "I'll get your final files sorted and send them through shortly": they already have them, so the email says the files stay in the portal instead.
+export const APP_VERSION = '3.63.3'

@@ -439,6 +439,11 @@ const TEMPLATES: Record<string, { subject: string; body: string }> = {
     subject: '{{jobName}} approved',
     body: "Awesome, thanks for approving {{jobName}}. Glad you're happy with it.\n\nI'll get your final files sorted and send them through shortly.",
   },
+  // The approved file was the Final Delivery, so there is nothing more to send.
+  approval_final: {
+    subject: '{{jobName}} approved',
+    body: "Awesome, thanks for approving {{jobName}}. Glad you're happy with it.\n\nYour files stay in the portal if you need to download them again.",
+  },
   revision_accepted: {
     subject: 'Revisions underway for {{jobName}}',
     body: "Your revision request (round {{round}}) for {{jobName}} is accepted and I'm onto it now.\n\nI'll send the updated version as soon as it's ready.",
@@ -527,8 +532,8 @@ export async function sendPortalDeliveryEmail(to: string, clientName: string, jo
   })
 }
 
-export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null) {
-  const tpl = getTemplate('approval')
+export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null, finalDelivery = false) {
+  const tpl = getTemplate(finalDelivery ? 'approval_final' : 'approval')
   const vars = { clientName, jobName }
   const subject = replacePlaceholders(tpl.subject, vars)
   const bodyText = replacePlaceholdersHtml(tpl.body, vars)

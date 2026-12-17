@@ -43,7 +43,7 @@ async function authorizeJob(admin: Admin, jobId: string, clientId: string) {
   return job
 }
 
-type ApprovalFile = { id: string; original_name: string; share_token: string; delivery_status: string; mime_type?: string | null }
+type ApprovalFile = { id: string; original_name: string; share_token: string; delivery_status: string; mime_type?: string | null; version_label?: string | null }
 
 const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv)$/i
 
@@ -108,7 +108,10 @@ async function finishApproval(
   await admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `Client downloaded a cut for "${job.name}", so it was approved automatically` : `Client approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id })
   if (!adminViewing) {
     await Promise.all([
-      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId) : Promise.resolve(),
+      // A Final Delivery is the finished file, already in their hands: the
+      // usual "I'll get your final files sorted" would promise something
+      // that has already happened.
+      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId, null, file.version_label === 'final_delivery') : Promise.resolve(),
       sendAdminDeliveryApprovedEmail(clientRel.name, job.name, fileName, jobId, job.client_id),
     ])
   }
@@ -136,7 +139,7 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
   // Make sure the file actually belongs to this job before touching it.
   const { data: file } = await admin
     .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, mime_type, deliverables(job_id)')
+    .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
     .eq('id', deliveryFileId)
     .single()
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
@@ -167,7 +170,7 @@ export async function approveDeliveries(deliveryFileIds: string[], jobId: string
 
   const { data: files } = await admin
     .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, mime_type, deliverables(job_id)')
+    .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
     .in('id', deliveryFileIds)
   const mine = (files ?? []).filter((f) => (f.deliverables as unknown as { job_id: string } | null)?.job_id === jobId)
   if (mine.length !== deliveryFileIds.length) return { error: 'Not authorised.' }
@@ -332,7 +335,7 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
   // Raw footage is never signed off, so taking it signs nothing.
   const autoApprove = isVideo && awaitingDecision && !file.archived_at && file.version_label !== 'raw_files'
   if (autoApprove) {
-    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type }, jobId, how: 'download' })
+    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type, version_label: file.version_label }, jobId, how: 'download' })
     revalidatePath('/portal/')
   }
 
