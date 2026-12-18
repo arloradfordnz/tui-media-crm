@@ -1,17 +1,18 @@
-// Renders the home-screen icons from app/icon.svg (the favicon), so the icon
-// on a phone's home screen is the same bird as the browser tab — not a page
+// Renders the home-screen icons from scripts/tui-bird.svg (the bird in the
+// round app/icon.svg favicon), so the icon on a phone's home screen is the
+// same bird as the browser tab — not a page
 // screenshot, which is what iOS falls back to when there is no PNG
 // apple-touch-icon (it does not accept SVG).
 //
 // The bird is centred on the navy of its own body, so it reads as the white
-// outline it is in a dark tab. Re-run after changing app/icon.svg:
+// outline it is in a dark tab. Re-run after changing the bird:
 //   node scripts/make-app-icons.mjs
 import sharp from 'sharp'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 const BG = '#0A1428'
-const favicon = await readFile(new URL('../app/icon.svg', import.meta.url))
+const favicon = await readFile(new URL('./tui-bird.svg', import.meta.url))
 const [, vbW, vbH] = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(favicon.toString()).map(Number)
 
 async function render(size, out, fill) {

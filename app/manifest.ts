@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next'
 
 // Lets the CRM be added to a phone's home screen as an app: it opens straight
 // into the dashboard, full screen, with the favicon's bird as its icon (the
-// PNGs are rendered from app/icon.svg by scripts/make-app-icons.mjs). iOS
+// PNGs are rendered from scripts/tui-bird.svg by scripts/make-app-icons.mjs). iOS
 // reads its icon from app/apple-icon.png instead of from here.
 export default function manifest(): MetadataRoute.Manifest {
   return {
