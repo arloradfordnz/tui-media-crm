@@ -2,24 +2,22 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { Check, Sparkles, Undo2 } from 'lucide-react'
 import { runEmailAction, undoEmailAction } from '@/app/actions/client-emails'
 
 /** The one-tap action on a Your week row, suggested from a client email
- *  (lib/email-actions.ts): "Add shoot to calendar" with what it will add
- *  written beside it, so the tap is never a surprise. Once used it says what
- *  happened, links to it, and offers Undo. */
+ *  (lib/email-actions.ts). It takes the place of the row's usual controls
+ *  (snooze, done, Open client): one button that does the thing. What it will
+ *  do is written under the sentence by the row itself. Once used it says so,
+ *  with View and Undo. */
 export default function SuggestedAction({
   emailId,
   label,
-  detail,
   doneLabel,
   href,
   done: initiallyDone,
 }: {
   emailId: string
   label: string
-  detail: string
   doneLabel: string
   href: string
   done: boolean
@@ -28,51 +26,30 @@ export default function SuggestedAction({
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
-  const run = () => {
+  const call = (fn: typeof runEmailAction, next: boolean) => {
     setError(null)
     startTransition(async () => {
-      const res = await runEmailAction(emailId)
-      if (res.ok) {
-        setDone(true)
-      } else {
-        setError(res.error ?? 'That did not work')
-      }
+      const res = await fn(emailId)
+      if (res.ok) setDone(next)
+      else setError(res.error ?? 'That did not work')
     })
-  }
-
-  const undo = () => {
-    setError(null)
-    startTransition(async () => {
-      const res = await undoEmailAction(emailId)
-      if (res.ok) setDone(false)
-      else setError(res.error ?? 'Could not undo')
-    })
-  }
-
-  if (done) {
-    return (
-      <div className="suggest suggest-is-done">
-        <span className="suggest-done">
-          <Check className="w-3.5 h-3.5" aria-hidden="true" />
-          {doneLabel}
-        </span>
-        <span className="suggest-detail">{detail}</span>
-        <Link href={href} className="suggest-link">View</Link>
-        <button type="button" className="suggest-link" onClick={undo} disabled={pending}>
-          <Undo2 className="w-3 h-3" aria-hidden="true" /> Undo
-        </button>
-        {error && <span className="suggest-error">{error}</span>}
-      </div>
-    )
   }
 
   return (
     <div className="suggest">
-      <button type="button" className="suggest-btn" onClick={run} disabled={pending} title={detail}>
-        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-        {pending ? 'Working…' : label}
-      </button>
-      <span className="suggest-detail">{detail}</span>
+      {done ? (
+        <>
+          <span className="suggest-done">{doneLabel}</span>
+          <Link href={href} className="suggest-link">View</Link>
+          <button type="button" className="suggest-link" onClick={() => call(undoEmailAction, false)} disabled={pending}>
+            Undo
+          </button>
+        </>
+      ) : (
+        <button type="button" className="btn-ghost suggest-btn" onClick={() => call(runEmailAction, true)} disabled={pending}>
+          {pending ? 'Working…' : label}
+        </button>
+      )}
       {error && <span className="suggest-error">{error}</span>}
     </div>
   )

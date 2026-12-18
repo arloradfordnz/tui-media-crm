@@ -205,9 +205,20 @@ function AttentionRow({ item }: { item: AttentionItem }) {
       <span className={`attention-dot attention-${item.severity}`} aria-hidden="true" />
       <div className="attention-body">
         <span className="attention-sentence">{item.sentence}</span>
-        {item.meta && <span className="attention-meta">{item.meta}</span>}
-        {item.suggestion && <SuggestedAction {...item.suggestion} />}
+        {/* With a suggestion, the meta line says what the button will do. */}
+        {(item.suggestion || item.meta) && (
+          <span className="attention-meta">
+            {[item.suggestion?.detail, item.meta].filter(Boolean).join(' · ')}
+          </span>
+        )}
       </div>
+      {/* A suggested action replaces the usual snooze, done and link: one
+          control per row, the one that does the thing. */}
+      {item.suggestion ? (
+        <div className="attention-actions">
+          <SuggestedAction {...item.suggestion} />
+        </div>
+      ) : (
       <div className="attention-actions">
         <RowControls itemKey={item.key} taskId={item.doneTaskId} emailId={item.doneEmailId} post={item.donePost} />
         {/* A wedding enquiry's Reply opens a prefilled email, which is not a
@@ -222,6 +233,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
           </Link>
         )}
       </div>
+      )}
     </div>
   )
 }
