@@ -13,6 +13,7 @@ import SubscriptionsPanel, { getSubscriptions } from './SubscriptionsPanel'
 import TuiThread from '@/components/TuiThread'
 import { getTuiThread } from '@/lib/tui/thread'
 import WeekSection from './WeekSection'
+import SuggestedAction from './SuggestedAction'
 
 export const dynamic = 'force-dynamic'
 // The mail sync below runs in after(), which counts against this.
@@ -148,9 +149,13 @@ export default async function DashboardPage() {
               </div>
             ) : null}
             rows={<>
+              {/* Labelled only when both halves are there: one heading over
+                  a list of one kind says nothing. */}
+              {weekEvents.length > 0 && shown.length > 0 && <div className="attention-group">Booked</div>}
               {weekEvents.map((e) => (
                 <EventRow key={e.id} event={e} today={e.date === todayISO} />
               ))}
+              {weekEvents.length > 0 && shown.length > 0 && <div className="attention-group">Waiting on you</div>}
               {shown.map((item) => (
                 <AttentionRow key={item.id} item={item} />
               ))}
@@ -201,6 +206,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
       <div className="attention-body">
         <span className="attention-sentence">{item.sentence}</span>
         {item.meta && <span className="attention-meta">{item.meta}</span>}
+        {item.suggestion && <SuggestedAction {...item.suggestion} />}
       </div>
       <div className="attention-actions">
         <RowControls itemKey={item.key} taskId={item.doneTaskId} emailId={item.doneEmailId} post={item.donePost} />

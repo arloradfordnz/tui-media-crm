@@ -121,6 +121,8 @@ function RetainerSchedule({
             // No set amount: a month can't be short, only quiet.
             const colour = m.isCurrentMonth
               ? 'var(--text-secondary)'
+              : m.waived
+                ? 'var(--text-tertiary)'
               : backlog?.openEnded
                 ? (m.uploaded > 0 ? 'var(--success)' : 'var(--text-tertiary)')
               : !m.jobExists
@@ -142,6 +144,8 @@ function RetainerSchedule({
                     ? `${m.uploaded === 1 ? 'video' : 'videos'}${m.isCurrentMonth ? ' so far' : ''}`
                     : m.isCurrentMonth
                     ? 'in progress'
+                    : m.waived
+                      ? `waived${m.waiveReason ? `: ${m.waiveReason}` : ''}`
                     : !m.jobExists
                       ? 'job never created'
                       : done

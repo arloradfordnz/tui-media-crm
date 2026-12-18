@@ -20,6 +20,7 @@ import { normalizeBrand, resolveBrand, brandIdentity } from '@/lib/brand'
 import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 import { nzDay, addDays } from '@/lib/format'
+import { getAttention } from '@/lib/attention'
 import { uploadToPortal, describeUpload, VERSION_LABELS } from '@/lib/tui/portal-upload'
 
 // Tool definitions + executor for the Tui assistant (app/api/ai/chat). Every
@@ -89,6 +90,7 @@ export const MUTATING_TOOLS = new Set([
   'create_xero_repeating_invoice', 'update_xero_repeating_invoice', 'delete_xero_repeating_invoice',
   'log_shoot',
   'snooze_flag', 'resolve_flag',
+  'waive_retainer_month', 'unwaive_retainer_month', 'hide_week_item',
   'add_subscription', 'update_subscription', 'cancel_subscription',
   'send_portal_login', 'send_proposal', 'send_document_to_client',
   'remember', 'update_memory', 'forget',
@@ -1271,6 +1273,57 @@ export const TOOLS: Anthropic.Tool[] = [
         client_name: { type: 'string', description: 'Optional — filter to one retainer client by name (partial match is fine).' },
       },
       required: [],
+    },
+  },
+
+  // Agreeing with a client to skip a month had nowhere to live: the backlog
+  // counts uploads, so a waived month kept reading as owed on Your week and in
+  // every answer, and Tui could only promise it in chat.
+  {
+    name: 'waive_retainer_month',
+    description: 'Record that a retainer client\'s month is waived, so it owes nothing: Arlo and the client agreed to skip it, roll it over, or let it go. Use this whenever Arlo says a month is waived, written off, skipped, "they don\'t need November", or asks why a month he let go still shows as owed. Updates the backlog everywhere at once (Your week, Retainers, the client record, your own context). Whatever was uploaded that month still counts as delivered. Months are YYYY-MM.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        client_id: { type: 'string', description: 'From the roster.' },
+        months: { type: 'array', items: { type: 'string' }, description: 'Months to waive, as YYYY-MM.' },
+        reason: { type: 'string', description: 'Short, in Arlo\'s words, e.g. "agreed to skip, retainer paused from December".' },
+      },
+      required: ['client_id', 'months'],
+    },
+  },
+  {
+    name: 'unwaive_retainer_month',
+    description: 'Undo waive_retainer_month: the month counts as owed again.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        client_id: { type: 'string' },
+        months: { type: 'array', items: { type: 'string' }, description: 'YYYY-MM' },
+      },
+      required: ['client_id', 'months'],
+    },
+  },
+
+  // ── Your week (the dashboard list) ────────────
+  // Separate from the flags below: flags are what Tui raises, Your week is
+  // what Arlo sees on the home screen, and until now Tui could read neither
+  // list's rows nor put one away.
+  {
+    name: 'get_your_week',
+    description: 'The rows in Your week on the dashboard, exactly as Arlo sees them, each with the key hide_week_item needs. Use this when he mentions something "on the dashboard", "on notis", "in Your week", or asks why a row is still there. Rows are worked out from CRM data, so the real fix is usually changing that data (waive_retainer_month, update_job_status, toggle_task); hiding is for when nothing needs to change.',
+    input_schema: { type: 'object' as const, properties: {}, required: [] },
+  },
+  {
+    name: 'hide_week_item',
+    description: 'Put a Your week row away. Done (no days) hides it until the thing it is about changes, e.g. the videos-owed row comes back if the count changes. days snoozes it for that many days. Get the key from get_your_week. For a client email row, Done marks the email answered.',
+    input_schema: {
+      type: 'object' as const,
+      properties: {
+        key: { type: 'string', description: 'The exact key from get_your_week.' },
+        days: { type: 'number', description: 'Snooze for this many days. Omit to mark it done.' },
+      },
+      required: ['key'],
     },
   },
 
@@ -2792,6 +2845,53 @@ export async function executeTool(
     }
 
     // ── Assistant flags ─────────────────────
+    case 'waive_retainer_month':
+    case 'unwaive_retainer_month': {
+      const clientId = String(input.client_id ?? '')
+      const months = (Array.isArray(input.months) ? input.months : [input.months])
+        .map((m) => String(m ?? '').trim().slice(0, 7))
+      const bad = months.filter((m) => !/^\d{4}-(0[1-9]|1[0-2])$/.test(m))
+      if (!clientId || months.length === 0 || bad.length) return JSON.stringify({ error: `Months must be YYYY-MM${bad.length ? `, not ${bad.join(', ')}` : ''}.` })
+      const { error } = name === 'waive_retainer_month'
+        ? await supabase.from('retainer_waivers').upsert(
+            months.map((month) => ({ client_id: clientId, month, reason: (input.reason as string)?.trim() || null })),
+            { onConflict: 'client_id,month' })
+        : await supabase.from('retainer_waivers').delete().eq('client_id', clientId).in('month', months)
+      if (error) return JSON.stringify({ error: dbErrorMessage(error) })
+      const backlog = await getContentBacklog(supabase).catch(() => null)
+      const entry = backlog?.clients.find((c) => c.clientId === clientId) ?? null
+      return JSON.stringify({
+        success: true,
+        months,
+        client_now_owes: entry?.videosOwed ?? 0,
+        total_owed_now: backlog?.totals.videos_owed ?? null,
+      })
+    }
+
+    case 'get_your_week': {
+      const nzNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Pacific/Auckland' }))
+      const att = await getAttention(supabase, nzNow)
+      return JSON.stringify({
+        bookings: att.weekEvents.map((e) => ({ title: e.title, date: e.date, start: e.startTime })),
+        rows: att.items.map((i) => ({ key: i.key, kind: i.kind, text: i.sentence, meta: i.meta ?? null, email_id: i.doneEmailId ?? null, task_id: i.doneTaskId ?? null })),
+      })
+    }
+
+    case 'hide_week_item': {
+      const key = String(input.key ?? '')
+      if (!key) return JSON.stringify({ error: 'Need the key from get_your_week.' })
+      const days = input.days != null ? Number(input.days) : null
+      if (days == null && key.startsWith('email:')) {
+        const { error } = await supabase.from('client_emails').update({ answered_at: new Date().toISOString() }).eq('id', key.slice(6)).is('answered_at', null)
+        if (error) return JSON.stringify({ error: dbErrorMessage(error) })
+        return JSON.stringify({ success: true, key, marked: 'answered' })
+      }
+      const until = days != null && days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null
+      const { error } = await supabase.from('attention_dismissals').upsert({ key, until }, { onConflict: 'key' })
+      if (error) return JSON.stringify({ error: dbErrorMessage(error) })
+      return JSON.stringify({ success: true, key, hidden_until: until ?? 'it changes' })
+    }
+
     case 'snooze_flag': {
       const days = input.days != null ? Number(input.days) : 7
       const until = new Date(Date.now() + days * 86400000).toISOString()

@@ -20,6 +20,7 @@ const CHIP_MONTHS = 4
 
 function chipClass(m: MonthStatus): string {
   if (m.isCurrentMonth) return 'retainer-chip retainer-chip-current'
+  if (m.waived) return 'retainer-chip retainer-chip-done'
   if (!m.jobExists) return 'retainer-chip retainer-chip-never'
   if (m.missing > 0) return 'retainer-chip retainer-chip-behind'
   return 'retainer-chip retainer-chip-done'
@@ -117,7 +118,7 @@ export default async function RetainersPage() {
                           <span
                             key={m.month}
                             className={chipClass(m)}
-                            title={`${m.label} — ${m.uploaded}/${m.expected} uploaded, ${m.shoots} shoot${m.shoots === 1 ? '' : 's'} logged${m.jobExists ? '' : ', job never created'}`}
+                            title={`${m.label} — ${m.waived ? `waived${m.waiveReason ? ` (${m.waiveReason})` : ''}, ` : ''}${m.uploaded}/${m.expected} uploaded, ${m.shoots} shoot${m.shoots === 1 ? '' : 's'} logged${m.jobExists ? '' : ', job never created'}`}
                           >
                             {m.label.slice(0, 3)} {m.uploaded}/{m.expected}
                           </span>

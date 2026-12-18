@@ -14,6 +14,7 @@ import { MONTH_SETUP_KEY, type MonthSetupReport } from './month-setup'
 import { longDate, replyMailto } from './wedding-enquiry'
 import { eventDay } from './shoot-pack'
 import { postsByWeek, slotsForWeek, weekStart, POSTS_PER_WEEK } from './instagram-slots'
+import { actionHref, describeAction, doneLabel, type EmailAction } from './email-actions'
 
 export type Severity = 'urgent' | 'due' | 'watch'
 
@@ -33,6 +34,9 @@ export type AttentionItem = {
   doneTaskId?: string
   /** Set on the Instagram row: Done logs a post for today. */
   donePost?: boolean
+  /** One thing the CRM can do about it in a tap, suggested from a client
+   *  email (lib/email-actions.ts). `done` once it has been used. */
+  suggestion?: { emailId: string; label: string; detail: string; doneLabel: string; href: string; done: boolean }
   /** id plus a version of the thing it is about. Done and Snooze are stored
    *  against this, so a Done holds only until that thing changes. See
    *  supabase/migrations/20261110_0002_attention_dismissals.sql. */
@@ -229,7 +233,7 @@ export async function getAttention(
     // exist yet, absorbed by `?? []`.
     supabase
       .from('client_emails')
-      .select('id, heading, kind, received_at, client_id, clients(id, name)')
+      .select('id, heading, kind, received_at, client_id, suggested_action, action_done_at, clients(id, name)')
       .eq('needs_action', true)
       .is('answered_at', null)
       .gte('received_at', new Date(now.getTime() - 10 * 86400000).toISOString())
@@ -305,9 +309,11 @@ export async function getAttention(
   // is time-sensitive; the rest are due.
   for (const e of (clientEmailsRes?.data ?? []) as {
     id: string; heading: string; kind: string; received_at: string; client_id: string
+    suggested_action: EmailAction | null; action_done_at: string | null
     clients: { id: string; name: string } | null
   }[]) {
     const waiting = daysAgo(e.received_at, todayISO)
+    const a = e.suggested_action
     items.push({
       id: `email:${e.id}`,
       key: `email:${e.id}`,
@@ -317,6 +323,7 @@ export async function getAttention(
       action: { label: 'Open client', href: `/dashboard/clients/${e.client_id}` },
       meta: waiting <= 0 ? 'emailed today' : `emailed ${plural(waiting, 'day')} ago`,
       doneEmailId: e.id,
+      ...(a ? { suggestion: { emailId: e.id, label: a.label, detail: describeAction(a), doneLabel: doneLabel(a), href: actionHref(a), done: !!e.action_done_at } } : {}),
     })
   }
 

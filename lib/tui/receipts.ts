@@ -161,6 +161,10 @@ const TOOL_VERBS: Record<string, string> = {
   work_out_travel: 'Working out travel',
   snooze_flag: 'Snoozing that',
   resolve_flag: 'Marking that resolved',
+  waive_retainer_month: 'Waiving that month',
+  unwaive_retainer_month: 'Un-waiving that month',
+  get_your_week: 'Reading Your week',
+  hide_week_item: 'Putting that row away',
   web_search: 'Searching the web',
 }
 

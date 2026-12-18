@@ -31,6 +31,9 @@ export type MonthStatus = {
   jobExists: boolean
   /** A job for this month is marked delivered, handed over or archived. */
   jobDone: boolean
+  /** Agreed with the client to skip (retainer_waivers): owes nothing. */
+  waived: boolean
+  waiveReason: string | null
   isCurrentMonth: boolean
 }
 
@@ -187,6 +190,8 @@ export async function getContentBacklog(
   // could never be represented through the job. Logging the shoot directly
   // against the client is the only way the second one exists at all.
   const SHOOT_EMBED = 'events(client_id, date)'
+  // Months agreed to skip. Rides in the same round trip.
+  const WAIVER_EMBED = 'retainer_waivers(month, reason)'
 
   // Archiving a client is supposed to take it off every list that chases
   // ongoing work. This one was missing the check every other retainer query
@@ -198,7 +203,7 @@ export async function getContentBacklog(
 
   let rows = await scoped(supabase
     .from('clients')
-    .select(`${CLIENT_COLS}, ${JOB_EMBED}, ${SHOOT_EMBED}`))
+    .select(`${CLIENT_COLS}, ${JOB_EMBED}, ${SHOOT_EMBED}, ${WAIVER_EMBED}`))
     .eq('client_category', 'retainer')
     .neq('status', 'archived')
     // Filters the EMBEDDED events only — a retainer with no shoots still comes
@@ -224,7 +229,7 @@ export async function getContentBacklog(
     shootsAvailable = false
     rows = await scoped(supabase
       .from('clients')
-      .select(`${CLIENT_COLS}, ${JOB_EMBED}`))
+      .select(`${CLIENT_COLS}, ${JOB_EMBED}, ${WAIVER_EMBED}`))
       .eq('client_category', 'retainer')
       .neq('status', 'archived')
       .order('created_at', { referencedTable: 'jobs', ascending: true })
@@ -233,6 +238,7 @@ export async function getContentBacklog(
   type NestedClient = RawClient & {
     jobs?: RawJob[]
     events?: { client_id: string | null; date: string }[]
+    retainer_waivers?: { month: string; reason: string | null }[]
   }
   const nested = (rows.data ?? []) as NestedClient[]
 
@@ -264,6 +270,10 @@ export async function getContentBacklog(
       shootsByClientMonth.set(row.client_id, forClient)
     }
   }
+
+  const waivers = new Map<string, Map<string, string | null>>(
+    nested.map((c) => [c.id, new Map((c.retainer_waivers ?? []).map((w) => [w.month, w.reason]))])
+  )
 
   const shootsFor = (clientId: string, month: string) =>
     shootsByClientMonth.get(clientId)?.get(month) ?? 0
@@ -338,7 +348,9 @@ export async function getContentBacklog(
       const { expected, uploaded } = entry ? countFor(entry) : { expected: 0, uploaded: 0 }
       // Open-ended: a month expects exactly what it delivered, so it is never
       // short, and a month with nothing in it is just a quiet month.
-      const effectiveExpected = openEnded ? uploaded : entry && expected > 0 ? expected : typical
+      // Waived: whatever was uploaded stands, nothing more is expected.
+      const waived = waivers.get(client.id)?.has(key) ?? false
+      const effectiveExpected = waived || openEnded ? uploaded : entry && expected > 0 ? expected : typical
 
       months.push({
         month: key,
@@ -352,6 +364,8 @@ export async function getContentBacklog(
         jobExists: !!entry,
         jobDone: !!entry?.jobs.some((j) => ['delivered', 'handed_over', 'archived'].includes(j.status ?? '')),
         isCurrentMonth: key === currentKey,
+        waived,
+        waiveReason: waived ? waivers.get(client.id)?.get(key) ?? null : null,
       })
 
       if (key === currentKey) break
@@ -383,7 +397,7 @@ export async function getContentBacklog(
       months,
       overdueMonths: behindMonths.length,
       videosOwed: behindMonths.reduce((sum, m) => sum + m.missing, 0),
-      monthsNeverStarted: pastMonths.filter((m) => !m.jobExists).length,
+      monthsNeverStarted: pastMonths.filter((m) => !m.jobExists && !m.waived).length,
       currentMonth: months.find((m) => m.isCurrentMonth) ?? null,
       lastUploadAt: allUploads.length > 0 ? allUploads[allUploads.length - 1] : null,
     })
@@ -418,8 +432,10 @@ export function summariseBacklog(backlog: ContentBacklog): string {
 
   const pastPart = (m: MonthStatus) => {
     const flags: string[] = []
-    if (!m.jobExists) flags.push('job never created')
-    if (m.missing > 0) flags.push(`${m.missing} owed`)
+    if (m.waived) flags.push(`WAIVED${m.waiveReason ? `: ${m.waiveReason}` : ''}, owes nothing`)
+    else if (!m.jobExists) flags.push('job never created')
+    if (m.waived) { /* said above */ }
+    else if (m.missing > 0) flags.push(`${m.missing} owed`)
     else flags.push('delivered')
     flags.push(`${m.shoots} shoot${m.shoots === 1 ? '' : 's'}`)
     return `${m.label} ${m.uploaded}/${m.expected} (${flags.join(', ')})`
