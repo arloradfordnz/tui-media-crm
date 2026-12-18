@@ -225,4 +225,5 @@
 // 3.64.0 — One-tap actions on client emails in Your week. When an email agrees a date, asks to move a booking, or asks for something by a day, the row shows a button with what it will do written beside it ("Add meeting to calendar · Plan December shoot, Tue 22 Dec, 9:30am"): one tap adds the event (linked to the job, synced to Google Calendar), moves the booking, or adds a reminder, with Undo. Your week is tidier too: snooze and done only show on the row under the pointer, and bookings and things waiting on you have their own small labels. Tui can now change Your week: waive a retainer month (it then owes nothing on Your week, Retainers, the client record and in Tui's own answers, and shows as waived), see the rows as you see them, and put one away.
 // 3.64.1 — A suggested action on a client email takes the row's button slot in place of snooze, done and Open client, styled as a plain row button (no sparkle pill), with what it will do on the line under the sentence.
 // 3.64.2 — The browser tab icon is round, the bird on a navy circle like Apple's.
-export const APP_VERSION = '3.64.2'
+// 3.64.3 — The tab icon is now the navy bird on a white circle, so Safari's dark tab bar no longer puts a white plate around it.
+export const APP_VERSION = '3.64.3'
