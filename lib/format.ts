@@ -68,6 +68,7 @@ export function statusLabel(status: string): string {
     approved: 'Approved',
     delivered: 'Delivered',
     archived: 'Archived',
+    cancelled: 'Cancelled',
     lead: 'Lead',
     active: 'Active',
     past: 'Past',
@@ -129,7 +130,7 @@ export function statusLabel(status: string): string {
 export function statusBadgeClass(status: string): string {
   const success = ['active', 'approved', 'delivered', 'completed', 'available', 'booked', 'accepted', 'won', 'retainer', 'marketing', 'one_off', 'video_ads', 'handed_over']
   const warning = ['review', 'pending', 'in_service', 'editing', 'preproduction', 'discovery', 'proposal', 'draft', 'negotiation']
-  const danger = ['overdue', 'rejected', 'archived', 'retired', 'past', 'declined', 'lost']
+  const danger = ['overdue', 'rejected', 'archived', 'cancelled', 'retired', 'past', 'declined', 'lost']
   const accent = ['enquiry', 'lead', 'shootday', 'out_on_shoot', 'contract', 'sent', 'live']
 
   if (success.includes(status)) return 'badge-success'

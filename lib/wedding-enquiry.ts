@@ -92,7 +92,7 @@ export async function checkDate(db: Db, isoDate: string | null): Promise<DateChe
   const [eventsRes, jobsRes] = await Promise.all([
     db.from('events').select('title, event_type, date').gte('date', from).lt('date', to),
     db.from('jobs').select('name, status, shoot_date').gte('shoot_date', from).lt('shoot_date', to)
-      .not('status', 'in', '("enquiry","archived")'),
+      .not('status', 'in', '("enquiry","cancelled")'),
   ])
   const events = ((eventsRes.data ?? []) as { title: string; event_type: string; date: string }[])
     .filter((e) => nzDay(e.date) === isoDate)

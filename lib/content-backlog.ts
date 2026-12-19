@@ -29,7 +29,7 @@ export type MonthStatus = {
   missing: number
   shoots: number         // shoot events logged against this client that month
   jobExists: boolean
-  /** A job for this month is marked delivered, handed over or archived. */
+  /** A job for this month is marked delivered, handed over or cancelled. */
   jobDone: boolean
   /** Agreed with the client to skip (retainer_waivers): owes nothing. */
   waived: boolean
@@ -181,8 +181,8 @@ export async function getContentBacklog(
   // Verified against live data that the flattened embeds are byte-identical to
   // what the separate queries returned.
   const CLIENT_COLS = 'id, name, monthly_retainer, shoots_per_month, videos_per_month, retainer_paused_from, videos_open_ended, is_volunteer'
-  // Archived jobs are included on purpose: an archived month still shipped its
-  // videos, and dropping it would invent a hole in the history.
+  // Done and cancelled jobs are included on purpose: a finished month still
+  // shipped its videos, and dropping it would invent a hole in the history.
   const JOB_EMBED = 'jobs(id, name, status, created_at, client_id, deliverables(id, delivery_files(id, created_at, version_label)))'
   // Shoots, bucketed below by the NZ calendar month they happened in.
   // Deliberately keyed off the event's own client_id rather than its job: a
@@ -362,7 +362,7 @@ export async function getContentBacklog(
         missing: Math.max(0, effectiveExpected - uploaded),
         shoots: shootsFor(client.id, key),
         jobExists: !!entry,
-        jobDone: !!entry?.jobs.some((j) => ['delivered', 'handed_over', 'archived'].includes(j.status ?? '')),
+        jobDone: !!entry?.jobs.some((j) => ['delivered', 'handed_over', 'cancelled'].includes(j.status ?? '')),
         isCurrentMonth: key === currentKey,
         waived,
         waiveReason: waived ? waivers.get(client.id)?.get(key) ?? null : null,

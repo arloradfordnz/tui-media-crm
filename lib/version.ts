@@ -226,4 +226,5 @@
 // 3.64.1 — A suggested action on a client email takes the row's button slot in place of snooze, done and Open client, styled as a plain row button (no sparkle pill), with what it will do on the line under the sentence.
 // 3.64.2 — The browser tab icon is round, the bird on a navy circle like Apple's.
 // 3.64.3 — The tab icon is now the navy bird on a white circle, so Safari's dark tab bar no longer puts a white plate around it.
-export const APP_VERSION = '3.64.3'
+// 3.65.0 — Jobs have no Archived status any more. Delivered (or Handed over) is the end of a job, and finished jobs move off the Active list to a new Done tab by themselves. Cancelled is for a job that never went ahead, and Money and the forecast ignore it. Old archived jobs became Delivered, or Cancelled where nothing was ever delivered. Finished jobs stay on the client portal for 60 days, then drop off.
+export const APP_VERSION = '3.65.0'

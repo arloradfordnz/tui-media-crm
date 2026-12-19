@@ -74,9 +74,9 @@ export async function GET(req: NextRequest) {
   const revenueMonth = (deliveredMonth ?? []).reduce((s, j) => s + (j.quote_value || 0), 0)
   const revenuePrevAvg = ((deliveredPrev ?? []).reduce((s, j) => s + (j.quote_value || 0), 0)) / 3
   const pipelineValue = (pipelineJobs ?? [])
-    .filter((j) => !['delivered', 'archived'].includes(j.status))
+    .filter((j) => !['delivered', 'handed_over', 'cancelled'].includes(j.status))
     .reduce((s, j) => s + ((j as { quote_value?: number }).quote_value || 0), 0)
-  const activeJobs = (pipelineJobs ?? []).filter((j) => !['delivered', 'archived'].includes(j.status)).length
+  const activeJobs = (pipelineJobs ?? []).filter((j) => !['delivered', 'handed_over', 'cancelled'].includes(j.status)).length
 
   // Xero pull. Failures are tolerated so the report still generates.
   let xeroSummary: Awaited<ReturnType<typeof fetchXeroSummary>> = null

@@ -21,7 +21,7 @@ import Field from '@/components/Field'
 import ShootLocations from './ShootLocations'
 import type { JobLocation } from '@/app/actions/job-locations'
 
-const JOB_STATUSES = ['enquiry', 'booked', 'editing', 'review', 'live', 'delivered', 'handed_over', 'archived']
+const JOB_STATUSES = ['enquiry', 'booked', 'editing', 'review', 'live', 'delivered', 'handed_over', 'cancelled']
 
 // Two generations of job live in this table, so the checklist can't render a
 // fixed list of phases any more. A wedding shot in 2024 has preshoot/shootday/

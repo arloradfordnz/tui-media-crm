@@ -7,7 +7,7 @@ import { updateJobStatus } from '@/app/actions/jobs'
 import { statusLabel, statusBadgeClass } from '@/lib/format'
 import { useMounted } from '@/lib/useMounted'
 
-const OPTIONS = ['enquiry', 'booked', 'editing', 'review', 'delivered', 'archived']
+const OPTIONS = ['enquiry', 'booked', 'editing', 'review', 'delivered', 'cancelled']
 
 export default function QuickStatus({ jobId, status }: { jobId: string; status: string }) {
   const [current, setCurrent] = useState(status)

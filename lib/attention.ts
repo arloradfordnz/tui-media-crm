@@ -208,7 +208,7 @@ export async function getAttention(
       .not('campaign_ends_at', 'is', null)
       .is('handover_at', null)
       .lte('campaign_ends_at', handoverWindow7d)
-      .not('status', 'in', '("archived")')
+      .neq('status', 'cancelled')
       .order('campaign_ends_at')
       .limit(10),
     // Client revision requests nobody has answered. A reply alone stamps

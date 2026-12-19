@@ -67,7 +67,7 @@ export async function GET(req: NextRequest) {
     // derived from shoots_per_month (not one-off booked events).
     supabase.from('clients').select('id, name, shoots_per_month').eq('client_category', 'retainer').neq('status', 'archived'),
     supabase.from('jobs').select('name, clients(name)').eq('status', 'review'),
-    supabase.from('jobs').select('id').gte('updated_at', weekAgoISO).not('status', 'in', '("delivered","archived")'),
+    supabase.from('jobs').select('id').gte('updated_at', weekAgoISO).not('status', 'in', '("delivered","handed_over","cancelled")'),
     supabase.from('clients').select('id').eq('status', 'lead'),
     // Pending revisions — revisions on jobs still in 'editing' status
     supabase.from('revisions')

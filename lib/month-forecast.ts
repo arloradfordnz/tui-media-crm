@@ -73,7 +73,7 @@ export function buildMonthForecast({
 
   let expected = 0
   for (const j of jobs) {
-    if (j.paid_at || j.status === 'enquiry' || j.status === 'archived') continue
+    if (j.paid_at || j.status === 'enquiry' || j.status === 'cancelled') continue
     const when = (j.expected_payment_date ?? j.shoot_date ?? '').slice(0, 7)
     if (when !== month) continue
     const amount = Number(j.expected_amount ?? j.quote_value ?? 0)

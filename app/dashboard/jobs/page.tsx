@@ -18,13 +18,20 @@ const JOB_STATUS_OPTIONS = [
   { value: 'enquiry', label: 'Enquiry' },
   { value: 'booked', label: 'Booked' },
   { value: 'editing', label: 'Editing' },
-  { value: 'delivered', label: 'Delivered' },
-  { value: 'archived', label: 'Archived' },
+  { value: 'done', label: 'Done' },
+  { value: 'cancelled', label: 'Cancelled' },
 ]
+
+// A job is finished once it is delivered (or handed over, for a video ad
+// project). Those leave the Active list by themselves: there used to be an
+// Archived status for that, a second "done" that had to be set by hand.
+const NOT_ACTIVE = '("delivered","handed_over","cancelled")'
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<{ status?: string; search?: string }> }) {
   const params = await searchParams
-  const statusFilter = params.status || 'active'
+  // Old links and bookmarks still say archived or delivered.
+  const raw = params.status || 'active'
+  const statusFilter = raw === 'archived' || raw === 'delivered' ? 'done' : raw
   const search = params.search || ''
 
   const supabase = await createServerSupabaseClient()
@@ -34,8 +41,8 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
     .select('id, name, job_type, status, shoot_date, quote_value, created_at, client_id, clients(id, name, client_category, is_volunteer)')
     .order('shoot_date', { ascending: false })
 
-  if (statusFilter === 'archived') query = query.eq('status', 'archived')
-  else if (statusFilter === 'active') query = query.neq('status', 'archived')
+  if (statusFilter === 'done') query = query.in('status', ['delivered', 'handed_over'])
+  else if (statusFilter === 'active') query = query.not('status', 'in', NOT_ACTIVE)
   else query = query.eq('status', statusFilter)
   if (search) query = query.ilike('name', `%${search}%`)
 

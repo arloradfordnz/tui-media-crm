@@ -87,7 +87,7 @@ async function getDynamicContext(supabase: ReturnType<typeof createServerSupabas
     { data: earlierLookups },
   ] = await Promise.all([
     supabase.from('events').select('title, event_type, date, start_time').gte('date', todayISO).lte('date', weekFromNow).order('date').order('start_time').limit(7),
-    supabase.from('jobs').select('name, status, clients(name)').not('status', 'in', '("delivered","archived")').order('created_at', { ascending: false }).limit(8),
+    supabase.from('jobs').select('name, status, clients(name)').not('status', 'in', '("delivered","handed_over","cancelled")').order('created_at', { ascending: false }).limit(8),
     supabase.from('clients').select('*', { count: 'exact', head: true }),
     supabase.from('job_tasks').select('title, due_date, jobs(name)').eq('completed', false).not('due_date', 'is', null).lte('due_date', todayISO).order('due_date').limit(10),
     supabase.from('jobs').select('name, status, updated_at, clients(name)').in('status', ['editing', 'review']).lt('updated_at', staleThreshold).order('updated_at').limit(10),

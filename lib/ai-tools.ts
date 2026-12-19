@@ -398,7 +398,7 @@ export const TOOLS: Anthropic.Tool[] = [
           },
           required: ['name'],
         },
-        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'archived'], description: 'Defaults to enquiry. Use booked once the client has said yes ("lock it in", "confirmed", "go ahead").' },
+        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'cancelled'], description: 'Defaults to enquiry. Use booked once the client has said yes ("lock it in", "confirmed", "go ahead").' },
         notes: { type: 'string', description: 'One short line at most, and only from what Arlo or the client actually said (what is being delivered, timing). Leave it out when there is nothing to add; never pad or invent a brief.' },
         job_type: { type: 'string', description: 'e.g. wedding, commercial, event, music_video' },
         shoot_date: { type: 'string', description: 'ISO date (YYYY-MM-DD)' },
@@ -421,7 +421,7 @@ export const TOOLS: Anthropic.Tool[] = [
         shoot_location: { type: 'string' },
         quote_value: { type: 'number' },
         notes: { type: 'string' },
-        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'archived'] },
+        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'cancelled'] },
       },
       required: ['job_id'],
     },
@@ -433,7 +433,7 @@ export const TOOLS: Anthropic.Tool[] = [
       type: 'object' as const,
       properties: {
         job_id: { type: 'string' },
-        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'archived'] },
+        status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'cancelled'] },
       },
       required: ['job_id', 'status'],
     },
@@ -1961,7 +1961,7 @@ export async function executeTool(
       // pick, else the most recent job still in progress, else the newest.
       type JobRow = { id: string; name: string; status: string; job_type: string | null; shoot_date: string | null; shoot_location: string | null; quote_value: number | null; notes: string | null; deliverables: { title: string }[] }
       const jobList = (jobs.data ?? []) as JobRow[]
-      const DONE = ['delivered', 'archived', 'handed_over']
+      const DONE = ['delivered', 'handed_over', 'cancelled']
       const focus = (input.job_id ? jobList.find((j) => j.id === input.job_id) : null)
         ?? jobList.find((j) => !DONE.includes(j.status))
         ?? jobList[0]
@@ -2408,7 +2408,7 @@ export async function executeTool(
         { data: upcomingEvents },
         { count: totalClients },
       ] = await Promise.all([
-        supabase.from('jobs').select('*', { count: 'exact', head: true }).not('status', 'in', '("delivered","archived")'),
+        supabase.from('jobs').select('*', { count: 'exact', head: true }).not('status', 'in', '("delivered","handed_over","cancelled")'),
         supabase.from('jobs').select('*', { count: 'exact', head: true }).eq('status', 'review'),
         supabase.from('clients').select('*', { count: 'exact', head: true }).in('pipeline_stage', ['enquiry', 'discovery']),
         supabase.from('jobs').select('status, quote_value, created_at, delivered_at').eq('status', 'delivered'),
@@ -2684,7 +2684,7 @@ export async function executeTool(
       const jobId = (input.job_id as string) || null
       const [client, jobs, emails, job, existing] = await Promise.all([
         supabase.from('clients').select('name, contact_person, email, location, status, client_category, monthly_retainer, shoots_per_month, videos_per_month, notes').eq('id', clientId).single(),
-        supabase.from('jobs').select('id, name, status, job_type, shoot_date, quote_value').eq('client_id', clientId).not('status', 'in', '("delivered","archived","handed_over")').order('created_at', { ascending: false }).limit(6),
+        supabase.from('jobs').select('id, name, status, job_type, shoot_date, quote_value').eq('client_id', clientId).not('status', 'in', '("delivered","handed_over","cancelled")').order('created_at', { ascending: false }).limit(6),
         supabase.from('client_emails').select('subject, heading, summary, received_at').eq('client_id', clientId).order('received_at', { ascending: false }).limit(5),
         jobId ? supabase.from('jobs').select('id, name, job_type, status, shoot_date, shoot_location, quote_value, notes, deliverables(title)').eq('id', jobId).maybeSingle() : Promise.resolve({ data: null }),
         jobId ? supabase.from('proposals').select('id, status, total_value, created_at').eq('job_id', jobId).maybeSingle() : Promise.resolve({ data: null }),

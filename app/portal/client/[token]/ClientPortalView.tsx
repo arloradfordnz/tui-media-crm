@@ -124,7 +124,9 @@ const CLIENT_STATUS: Record<string, { label: string; badge: string }> = {
   editing:       { label: 'In production', badge: 'badge-accent' },
   review:        { label: 'Ready for your review', badge: 'badge-warning' },
   approved:      { label: 'Approved', badge: 'badge-success' },
+  live:          { label: 'Live', badge: 'badge-success' },
   delivered:     { label: 'Delivered', badge: 'badge-success' },
+  handed_over:   { label: 'Delivered', badge: 'badge-success' },
   archived:      { label: 'Complete', badge: 'badge-muted' },
 }
 

@@ -45,7 +45,7 @@ export default async function MoneyPanel({ fill = false }: { fill?: boolean } = 
       .from('jobs')
       .select('status, quote_value, expected_amount, expected_payment_date, shoot_date, paid_at, clients(name)')
       .is('paid_at', null)
-      .not('status', 'in', '("enquiry","archived")'),
+      .not('status', 'in', '("enquiry","cancelled")'),
     supabase
       .from('clients')
       .select('monthly_retainer, retainer_paused_from')

@@ -151,7 +151,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
   const client = clientResult.data as ClientRow | null
   if (!client) notFound()
 
-  const completedJobs = (jobs ?? []).filter((j) => j.status === 'delivered' || j.status === 'archived').length
+  const completedJobs = (jobs ?? []).filter((j) => j.status === 'delivered' || j.status === 'handed_over').length
 
   // Normalise keys to camelCase for the client component
   const clientData = {
@@ -200,7 +200,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
       docType: d.doc_type,
       updatedAt: d.updated_at,
     })),
-    jobs: (jobs ?? []).filter((j) => j.status !== 'archived').map((j) => ({
+    jobs: (jobs ?? []).filter((j) => j.status !== 'cancelled').map((j) => ({
       id: j.id,
       name: j.name,
       jobType: j.job_type,
