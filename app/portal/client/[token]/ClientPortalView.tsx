@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useActionState, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useActionState, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { approveDelivery, approveDeliveries, markViewedMany, markDownloaded, requestDeliverableRevision, recordDocumentView } from '@/app/actions/portal'
@@ -17,6 +17,67 @@ import { ArCopyright, ArHeader } from '../../ArloRadfordChrome'
 
 /* The client's brand (lib/brand.ts), for the cards deep in the tree. */
 const BrandCtx = createContext<BrandIdentity>(brandIdentity(null))
+
+// Who is using the portal. Everyone in a client's portal gets the same
+// emailed link, so on that link the page asks which of them it is (once per
+// browser, kept in localStorage) and every approval, download and revision is
+// sent with that name. Signed in, the server already knows and nothing is
+// asked. The server only accepts a name from the client's own people.
+type Who = { who: string | null; ask: boolean; people: string[]; setWho: (name: string | null) => void }
+const WhoCtx = createContext<Who>({ who: null, ask: false, people: [], setWho: () => {} })
+
+const WHO_EVENT = 'portal-who-change'
+const whoKey = (token: string) => `portal-who:${token}`
+function readWho(token: string, people: string[]): string | null {
+  try {
+    const v = window.localStorage.getItem(whoKey(token))
+    return v && people.includes(v) ? v : null
+  } catch { return null }
+}
+function subscribeWho(cb: () => void) {
+  window.addEventListener('storage', cb)
+  window.addEventListener(WHO_EVENT, cb)
+  return () => { window.removeEventListener('storage', cb); window.removeEventListener(WHO_EVENT, cb) }
+}
+function useWho(data: { portalToken: string; viewer?: string | null; people?: string[] }): Who {
+  const people = data.people ?? []
+  const ask = !data.viewer && people.length > 1
+  const remembered = useSyncExternalStore(subscribeWho, () => (ask ? readWho(data.portalToken, people) : null), () => null)
+  const who = data.viewer ?? (people.length === 1 ? people[0] : remembered)
+  const setWho = (name: string | null) => {
+    try {
+      if (name) window.localStorage.setItem(whoKey(data.portalToken), name)
+      else window.localStorage.removeItem(whoKey(data.portalToken))
+    } catch { /* private mode: asked again next time */ }
+    window.dispatchEvent(new Event(WHO_EVENT))
+  }
+  return { who, ask, people, setWho }
+}
+
+/** "Who's this?" on the shared link, or who it is once picked. */
+function WhoPicker({ ar }: { ar: boolean }) {
+  const { who, ask, people, setWho } = useContext(WhoCtx)
+  const brand = useContext(BrandCtx)
+  if (!ask) return null
+  if (who) {
+    return (
+      <p className={`portal-who${ar ? ' is-ar' : ''}`}>
+        Viewing as <strong>{who}</strong>
+        <button type="button" className="portal-who-change" onClick={() => setWho(null)}>Not you?</button>
+      </p>
+    )
+  }
+  return (
+    <div className={`portal-who${ar ? ' is-ar' : ''}`}>
+      <p className="portal-who-q">Who&apos;s this? So {brand.shortName} knows who approved or asked for changes.</p>
+      <div className="portal-who-people">
+        {people.map((p) => (
+          <button key={p} type="button" className="btn-secondary btn-sm" onClick={() => setWho(p)}>{p}</button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 type DeliveryFile = {
   id: string
@@ -92,6 +153,8 @@ type PortalProposal = {
 type PortalData = {
   client: { name: string; contactPerson: string | null; brand?: string | null }
   portalToken: string
+  viewer?: string | null
+  people?: string[]
   jobs: Job[]
   progress: PortalProgress | null
   proposals: PortalProposal[]
@@ -164,7 +227,11 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
   // headings with the italic word, hairline rows in place of cards, and a
   // copyright line for a footer. Tui Media renders exactly as before.
   const ar = id.brand === 'arlo_radford'
-  const name = firstName(data.client.contactPerson) || data.client.name
+  const whoState = useWho(data)
+  const { who } = whoState
+  // On the shared link before anyone has said who they are, greet the
+  // business rather than guess it's the main contact.
+  const name = (whoState.ask && !who ? '' : firstName(who ?? data.client.contactPerson)) || data.client.name
 
   // A section: Tui Media's icon-bubble head, or the site's centred heading.
   // A plain function, not a component: a component defined in render would
@@ -199,7 +266,10 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
     // One call per job, so twelve new photos are one "viewed" email to Arlo.
     for (const job of data.jobs) {
       const fresh = job.deliverables.flatMap((d) => d.deliveryFiles).filter((f) => f.deliveryStatus === 'sent').map((f) => f.id)
-      if (fresh.length) markViewedMany(fresh, job.id, data.portalToken).catch(() => {})
+      // Read straight from storage: on the first pass after hydration the
+      // remembered name has not reached state yet.
+      const viewer = data.viewer ?? ((data.people?.length ?? 0) > 1 ? readWho(data.portalToken, data.people ?? []) : null)
+      if (fresh.length) markViewedMany(fresh, job.id, data.portalToken, viewer).catch(() => {})
     }
   }, [data])
 
@@ -211,7 +281,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
       body: 'This lets us know you are happy with it and the work is signed off. If you would like changes instead, use Request a revision.',
       confirmLabel: 'Approve',
       onConfirm: async () => {
-        await approveDelivery(fileId, jobId, data.portalToken)
+        await approveDelivery(fileId, jobId, data.portalToken, who)
         // Re-fetch the server component data in place — no full page flash.
         router.refresh()
       },
@@ -225,7 +295,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
       body: 'This lets us know you are happy with them and the work is signed off. If you would like changes instead, use Request a revision.',
       confirmLabel: 'Approve',
       onConfirm: async () => {
-        await approveDeliveries(fileIds, jobId, data.portalToken)
+        await approveDeliveries(fileIds, jobId, data.portalToken, who)
         router.refresh()
       },
     })
@@ -402,6 +472,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
   if (ar) {
     return (
       <BrandCtx.Provider value={id}>
+      <WhoCtx.Provider value={whoState}>
         <div className="ar-theme ar-dark">
           <ArHeader dark>{headerActions}</ArHeader>
           <main className="ar-main animate-fade-in">
@@ -409,6 +480,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
               <p className="ar-eyebrow">Client portal</p>
               <h1 className="ar-h1">Kia ora, <em>{name}</em></h1>
               <p className="ar-lede">Everything for your project in one place: the films and photos as they come in, the paperwork, and where we&apos;re up to.</p>
+              <WhoPicker ar />
             </div>
 
             {/* Proposals first: an open one is the only thing waiting on the client. */}
@@ -428,12 +500,14 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
           <ArCopyright />
           <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />
         </div>
+      </WhoCtx.Provider>
       </BrandCtx.Provider>
     )
   }
 
   return (
     <BrandCtx.Provider value={id}>
+    <WhoCtx.Provider value={whoState}>
     <div className="min-h-screen" style={{ background: 'var(--bg-base)' }}>
       <header className="py-5 px-6 flex items-center justify-center">
         <Image className="logo-light" src="/Primary_Black.svg" alt="Tui Media" width={130} height={27} />
@@ -450,6 +524,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
           <p className="text-sm md:text-base mt-2 max-w-md" style={{ color: 'var(--text-secondary)' }}>
             View your projects, deliverables, and documents below.
           </p>
+          <WhoPicker ar={false} />
         </div>
 
         {/* Proposals come first: an open one is the only thing on this page
@@ -471,6 +546,7 @@ export default function ClientPortalView({ data, headerActions }: { data: Portal
       <ConfirmSheet spec={confirmSpec} onClose={() => setConfirm(null)} />
       </div>
     </div>
+    </WhoCtx.Provider>
     </BrandCtx.Provider>
   )
 }
@@ -926,6 +1002,7 @@ function FileCard({ file, jobId, portalToken, onApprove }: { file: DeliveryFile;
   const router = useRouter()
   const brand = useContext(BrandCtx)
   const canApprove = file.deliveryStatus === 'sent' || file.deliveryStatus === 'viewed'
+  const { who } = useContext(WhoCtx)
 
   function handleDownload() {
     // downloadUrl is a presigned R2 URL with Content-Disposition: attachment, so
@@ -940,7 +1017,7 @@ function FileCard({ file, jobId, portalToken, onApprove }: { file: DeliveryFile;
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
-    markDownloaded(file.id, jobId, portalToken).then((r) => { if (r && r.approved) router.refresh() }).catch(() => {})
+    markDownloaded(file.id, jobId, portalToken, who).then((r) => { if (r && r.approved) router.refresh() }).catch(() => {})
   }
 
   return (
@@ -1102,6 +1179,7 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
   const brand = useContext(BrandCtx)
   const [open, setOpen] = useState(false)
   const [state, action, pending] = useActionState(requestDeliverableRevision, undefined)
+  const { who, ask, people, setWho } = useContext(WhoCtx)
   const used = deliverable.revisionsUsed
   const limit = deliverable.revisionLimit
   const remaining = Math.max(limit - used, 0)
@@ -1165,6 +1243,20 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
           <input type="hidden" name="deliverableId" value={deliverable.id} />
           <input type="hidden" name="portalToken" value={portalToken} />
           <input type="hidden" name="fileId" value={fileId} />
+          <input type="hidden" name="who" value={who ?? ''} />
+          {/* The link is shared by everyone at the client, so say who this
+              is from. Picking here also sets it for the rest of the page. */}
+          {ask && (
+            <div>
+              <label className="label mb-2 block">Who&apos;s asking?</label>
+              <CustomSelect
+                value={who ?? ''}
+                onChange={(v) => setWho(v || null)}
+                placeholder="Choose your name"
+                options={people.map((p) => ({ value: p, label: p }))}
+              />
+            </div>
+          )}
           {/* Which file the feedback is about. With one file there is
               nothing to choose; with a first cut and a revised cut both up,
               "lower the music" means nothing until it says which. */}
@@ -1193,7 +1285,7 @@ function RevisionPanel({ deliverable, portalToken }: { deliverable: Deliverable;
           </div>
           {state?.error && <p className="text-sm" style={{ color: 'var(--danger)' }}>{state.error}</p>}
           <div className="flex gap-2">
-            <button type="submit" disabled={pending} className="btn-primary btn-sm">
+            <button type="submit" disabled={pending || (ask && !who)} className="btn-primary btn-sm">
               {pending ? 'Sending...' : 'Send feedback'}
             </button>
             <button type="button" onClick={() => setOpen(false)} className="btn-secondary btn-sm">Cancel</button>

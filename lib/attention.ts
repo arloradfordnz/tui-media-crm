@@ -219,7 +219,7 @@ export async function getAttention(
     // migration_revision_responses.sql hasn't been run, absorbed by `?? []`.
     supabase
       .from('revisions')
-      .select('id, round, request, created_at, job_id, jobs(id, name, clients(name)), deliverables(title)')
+      .select('id, round, request, requested_by, created_at, job_id, jobs(id, name, clients(name)), deliverables(title)')
       .eq('status', 'pending')
       .is('responded_at', null)
       .order('created_at')
@@ -278,11 +278,14 @@ export async function getAttention(
   // and the link lands on the revision itself (?revision=) with the
   // accept / decline / reply controls ready.
   for (const r of (pendingRevisionsRes?.data ?? []) as {
-    id: string; round: number; request: string | null; created_at: string; job_id: string
+    id: string; round: number; request: string | null; requested_by: string | null; created_at: string; job_id: string
     jobs: { id: string; name: string; clients: { name: string } | null } | null
     deliverables: { title: string } | null
   }[]) {
-    const client = r.jobs?.clients?.name ?? 'A client'
+    // "Sam Smith at Bainbridge" once a client has more than one person in
+    // their portal, so it is clear whose feedback this is.
+    const clientName = r.jobs?.clients?.name ?? 'A client'
+    const client = r.requested_by && r.requested_by !== clientName ? `${r.requested_by} at ${clientName}` : clientName
     // Client, then job, then deliverable — enough to know which one without
     // opening it. A job-level revision has no deliverable, so it ends at the job.
     const what = [r.jobs?.name, r.deliverables?.title].filter(Boolean).join(' · ')

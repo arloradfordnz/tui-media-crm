@@ -361,7 +361,7 @@ export async function respondToRevision(
   const supabase = await createServerSupabaseClient()
   const { data: revision } = await supabase
     .from('revisions')
-    .select('id, round, status, job_id')
+    .select('id, round, status, job_id, requested_by')
     .eq('id', revisionId)
     .single()
   if (!revision || revision.job_id !== jobId) return { error: 'Revision not found.' }
@@ -383,7 +383,7 @@ export async function respondToRevision(
   const verb = response === 'reply' ? 'replied to' : response
   await supabase.from('activities').insert({
     action: response === 'reply' ? 'revision_replied' : `revision_${response}`,
-    details: `Revision round ${revision.round} ${verb}`,
+    details: `Revision round ${revision.round}${revision.requested_by ? ` from ${revision.requested_by}` : ''} ${verb}`,
     job_id: jobId,
     client_id: job.client_id,
   })
@@ -399,6 +399,8 @@ export async function respondToRevision(
       trimmedReply || null,
       job.client_id ?? undefined,
       jobId,
+      null,
+      (revision.requested_by as string | null) ?? null,
     )
   }
 

@@ -1,6 +1,7 @@
 import { sendGmail, EmailNotConfigured } from '@/lib/gmail-send'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { portalPeopleEmails } from '@/lib/portal-people-emails'
+import { firstName } from '@/lib/format'
 import { APP_URL, ADMIN_EMAIL } from '@/lib/app-config'
 import { brandIdentity, portalAuthHref, resolveBrand, type BrandIdentity } from '@/lib/brand'
 
@@ -417,6 +418,9 @@ function wrapArloRadford(body: string, signoff: string, preheader?: string) {
 // --- Templates ---
 // Written in Arlo's voice (short, plain, first names, no hype). Edit them here.
 // Placeholders: {{clientName}} {{jobName}} {{round}} {{portalUrl}} {{proposalUrl}}
+// {{from}} is " from Sam Smith" and {{thanks}} is " Sam": who in the client's
+// portal asked or approved, since everyone in it gets these emails. Both are
+// empty when that isn't known, and the sentence still reads.
 
 const TEMPLATES: Record<string, { subject: string; body: string }> = {
   proposal: {
@@ -433,28 +437,28 @@ const TEMPLATES: Record<string, { subject: string; body: string }> = {
   },
   revision: {
     subject: 'Got your revisions for {{jobName}}',
-    body: "Thanks, I've got your revision request (round {{round}}) for {{jobName}}.\n\nI'll get onto the changes and send an updated version through.",
+    body: "Thanks, I've got your revision request{{from}} (round {{round}}) for {{jobName}}.\n\nI'll get onto the changes and send an updated version through.",
   },
   approval: {
     subject: '{{jobName}} approved',
-    body: "Awesome, thanks for approving {{jobName}}. Glad you're happy with it.\n\nI'll get your final files sorted and send them through shortly.",
+    body: "Awesome, thanks{{thanks}} for approving {{jobName}}. Glad you're happy with it.\n\nI'll get your final files sorted and send them through shortly.",
   },
   // The approved file was the Final Delivery, so there is nothing more to send.
   approval_final: {
     subject: '{{jobName}} approved',
-    body: "Awesome, thanks for approving {{jobName}}. Glad you're happy with it.\n\nYour files stay in the portal if you need to download them again.",
+    body: "Awesome, thanks{{thanks}} for approving {{jobName}}. Glad you're happy with it.\n\nYour files stay in the portal if you need to download them again.",
   },
   revision_accepted: {
     subject: 'Revisions underway for {{jobName}}',
-    body: "Your revision request (round {{round}}) for {{jobName}} is accepted and I'm onto it now.\n\nI'll send the updated version as soon as it's ready.",
+    body: "Your revision request{{from}} (round {{round}}) for {{jobName}} is accepted and I'm onto it now.\n\nI'll send the updated version as soon as it's ready.",
   },
   revision_declined: {
     subject: 'About your revisions for {{jobName}}',
-    body: "I've been through your revision request (round {{round}}) for {{jobName}}. Some of it falls outside what's covered in this round, so I can't make those changes as part of it.\n\nHappy to chat it through, or I can quote the extras separately. Let me know.",
+    body: "I've been through your revision request{{from}} (round {{round}}) for {{jobName}}. Some of it falls outside what's covered in this round, so I can't make those changes as part of it.\n\nHappy to chat it through, or I can quote the extras separately. Let me know.",
   },
   revision_reply: {
     subject: 'A note on your revisions for {{jobName}}',
-    body: "I've left a note on your revision request (round {{round}}) for {{jobName}}. See below.",
+    body: "I've left a note on your revision request{{from}} (round {{round}}) for {{jobName}}. See below.",
   },
 }
 
@@ -532,9 +536,9 @@ export async function sendPortalDeliveryEmail(to: string, clientName: string, jo
   })
 }
 
-export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null, finalDelivery = false) {
+export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null, finalDelivery = false, by?: string | null) {
   const tpl = getTemplate(finalDelivery ? 'approval_final' : 'approval')
-  const vars = { clientName, jobName }
+  const vars = { clientName, jobName, thanks: by ? ` ${firstName(by)}` : '' }
   const subject = replacePlaceholders(tpl.subject, vars)
   const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
@@ -552,11 +556,23 @@ export async function sendApprovalConfirmationEmail(to: string, clientName: stri
   })
 }
 
-export async function sendRevisionRequestEmail(to: string, clientName: string, jobName: string, round: number, clientId?: string, jobId?: string, brand?: string | null) {
+export async function sendRevisionRequestEmail(
+  to: string, clientName: string, jobName: string, round: number, clientId?: string, jobId?: string, brand?: string | null,
+  // Who asked and what they asked for. Everyone in the portal gets this
+  // email, so the others see what was sent in their name.
+  detail?: { by?: string | null; request?: string | null; fileName?: string | null },
+) {
   const tpl = getTemplate('revision')
-  const vars = { clientName, jobName, round: String(round) }
+  const by = detail?.by?.trim() || null
+  const vars = { clientName, jobName, round: String(round), from: by ? ` from ${by}` : '' }
   const subject = replacePlaceholders(tpl.subject, vars)
   const bodyText = replacePlaceholdersHtml(tpl.body, vars)
+  const asked = detail?.request?.trim()
+    ? quote(
+        esc(`${by ? `What ${firstName(by)} asked for` : 'What was asked for'}${detail.fileName ? ` on ${detail.fileName}` : ''}`),
+        esc(detail.request.trim()),
+      )
+    : ''
 
   await send({
     to,
@@ -568,6 +584,7 @@ export async function sendRevisionRequestEmail(to: string, clientName: string, j
     html: (id) => wrapFor(id, `
       ${buildGreeting(clientName, id)}
       ${bodyToHtml(bodyText)}
+      ${asked}
     `),
   })
 }
@@ -582,10 +599,11 @@ export async function sendRevisionResponseEmail(
   clientId?: string,
   jobId?: string,
   brand?: string | null,
+  requestedBy?: string | null,
 ) {
   const type = response === 'reply' ? 'revision_reply' : `revision_${response}`
   const tpl = getTemplate(type)
-  const vars = { clientName, jobName, round: String(round) }
+  const vars = { clientName, jobName, round: String(round), from: requestedBy?.trim() ? ` from ${requestedBy.trim()}` : '' }
   const subject = replacePlaceholders(tpl.subject, vars)
   const bodyText = replacePlaceholdersHtml(tpl.body, vars)
 
@@ -873,8 +891,8 @@ export async function sendAdminFileDownloadedEmail(clientName: string, jobName: 
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_file_downloaded', clientId, jobId })
 }
 
-export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName: string, fileName: string, jobId?: string, clientId?: string) {
-  const subject = `Delivery approved — ${jobName}`
+export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName: string, fileName: string, jobId?: string, clientId?: string, by?: string | null) {
+  const subject = by ? `${by} approved a delivery — ${jobName}` : `Delivery approved — ${jobName}`
   const html = wrap(`
     ${heading('Kia ora Arlo,')}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> has approved <span style="color:${C.ink};">${esc(fileName)}</span> for <span style="color:${C.ink};">${esc(jobName)}</span>.</p>
@@ -883,8 +901,8 @@ export async function sendAdminDeliveryApprovedEmail(clientName: string, jobName
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_delivery_approved', clientId, jobId })
 }
 
-export async function sendAdminRevisionRequestedEmail(clientName: string, jobName: string, round: number, request: string, jobId?: string, clientId?: string, revisionId?: string) {
-  const subject = `Revision requested — ${jobName} (round ${round})`
+export async function sendAdminRevisionRequestedEmail(clientName: string, jobName: string, round: number, request: string, jobId?: string, clientId?: string, revisionId?: string, by?: string | null) {
+  const subject = by ? `${by} requested a revision — ${jobName} (round ${round})` : `Revision requested — ${jobName} (round ${round})`
   // Straight to the revision, not to the jobs list. The point of this email is
   // that you can answer it, and "Open dashboard" made you find the job, open
   // the right tab and scroll before you could.
@@ -894,7 +912,7 @@ export async function sendAdminRevisionRequestedEmail(clientName: string, jobNam
   const html = wrap(`
     ${heading('Kia ora Arlo,')}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;"><span style="color:${C.ink};font-weight:600;">${esc(clientName)}</span> has requested changes on <span style="color:${C.ink};">${esc(jobName)}</span> (round ${round}).</p>
-    ${quote('What they asked for', esc(request))}
+    ${quote(by ? `What ${esc(firstName(by))} asked for` : 'What they asked for', esc(request))}
     ${button(revisionLink, 'Open and respond')}
   `)
   await send({ to: ADMIN_INBOX, subject, html, type: 'admin_revision_requested', clientId, jobId })

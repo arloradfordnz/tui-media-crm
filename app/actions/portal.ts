@@ -6,6 +6,7 @@ import { isAdminViewing } from '@/lib/admin-ip'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { emitAssistantEvent } from '@/lib/tui/events'
 import { getClientSession } from '@/lib/client-auth'
+import { portalPeopleNames } from '@/lib/portal-people-names'
 
 // The client portal is a PUBLIC page authenticated only by the unguessable
 // portal_token in the URL. RLS no longer grants the anon role any access, so
@@ -22,13 +23,31 @@ async function resolveClient(admin: Admin, portalToken: string): Promise<{ id: s
   return data ?? null
 }
 
-// The name of the person using the portal, for "requested by". A signed-in
-// extra person (client_users.name) is named; the main contact, or anyone on a
-// bare portal link, is the client's contact person.
-async function whoIsAsking(client: { id: string; contact_person: string | null }): Promise<string | null> {
+// The name of the person using the portal, for "requested by", "approved
+// by" and the emails that follow.
+//
+//  - Signed in: that account's person (an extra person by their own name, the
+//    main login as the contact person).
+//  - On the emailed link, which is the same link for everyone: the name they
+//    picked in the portal (`claimed`), accepted only if it is one of this
+//    client's people.
+//  - Otherwise, a client with one person is that person; with several it is
+//    null, and the caller says "Someone at <client>" rather than guess.
+async function whoIsAsking(admin: Admin, client: { id: string; contact_person: string | null }, claimed?: string | null): Promise<string | null> {
   const session = await getClientSession()
-  if (session?.clientId === client.id && session.personName) return session.personName
-  return client.contact_person
+  if (session?.clientId === client.id) return session.personName ?? client.contact_person
+  const people = await portalPeopleNames(admin, client).catch(() => [] as string[])
+  const pick = claimed?.trim().toLowerCase()
+  if (pick) {
+    const match = people.find((p) => p.toLowerCase() === pick)
+    if (match) return match
+  }
+  return people.length <= 1 ? (people[0] ?? client.contact_person) : null
+}
+
+/** "Sam Smith (Bainbridge)" for Arlo's emails, or the client alone. */
+function withClient(by: string | null, clientName: string) {
+  return by && by !== clientName ? `${by} (${clientName})` : clientName
 }
 
 // Confirms the job exists AND belongs to the token's client. Returns the job
@@ -74,8 +93,10 @@ async function emailedRecently(admin: Admin, jobId: string, types: string[]) {
 
 async function finishApproval(
   admin: Admin,
-  { job, file, jobId, how, alsoIds, label }: {
+  { job, file, jobId, how, alsoIds, label, by }: {
     client: NonNullable<Awaited<ReturnType<typeof resolveClient>>>
+    /** Who approved, from whoIsAsking. Null when it can't be told. */
+    by: string | null
     job: NonNullable<Awaited<ReturnType<typeof authorizeJob>>>
     file: ApprovalFile
     jobId: string
@@ -95,24 +116,25 @@ async function finishApproval(
 
   const fileName = label || file.original_name || 'a delivery file'
   const clientRel = job.clients as unknown as { name: string; email: string | null }
+  const who = by ?? `Someone at ${clientRel.name}`
 
   const [, , adminViewing, quiet] = await Promise.all([
     admin.from('jobs').update({ status: 'approved' }).eq('id', jobId),
-    admin.from('activities').insert({ action: 'delivery_approved', details: how === 'download' ? `Delivery approved automatically: the client downloaded "${fileName}"` : `Client approved "${fileName}"`, job_id: jobId, client_id: job.client_id }),
+    admin.from('activities').insert({ action: 'delivery_approved', details: how === 'download' ? `Delivery approved automatically: ${who} downloaded "${fileName}"` : `${who} approved "${fileName}"`, job_id: jobId, client_id: job.client_id }),
     isAdminViewing(),
     emailedRecently(admin, jobId, ['approval', 'admin_delivery_approved']),
   ])
 
   // One notification and one pair of emails per run of approvals (above).
   if (quiet) return
-  await admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `Client downloaded a cut for "${job.name}", so it was approved automatically` : `Client approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id })
+  await admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `${who} downloaded a cut for "${job.name}", so it was approved automatically` : `${who} approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id })
   if (!adminViewing) {
     await Promise.all([
       // A Final Delivery is the finished file, already in their hands: the
       // usual "I'll get your final files sorted" would promise something
       // that has already happened.
-      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId, null, file.version_label === 'final_delivery') : Promise.resolve(),
-      sendAdminDeliveryApprovedEmail(clientRel.name, job.name, fileName, jobId, job.client_id),
+      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId, null, file.version_label === 'final_delivery', by) : Promise.resolve(),
+      sendAdminDeliveryApprovedEmail(withClient(by, clientRel.name), job.name, fileName, jobId, job.client_id, by),
     ])
   }
 
@@ -121,13 +143,13 @@ async function finishApproval(
   emitAssistantEvent(admin, {
     kind: 'client_action',
     key: `client_action:approved:${deliveryFileId}`,
-    subject: `${clientRel.name} ${how === 'download' ? 'downloaded (and so approved)' : 'approved'} a cut on ${job.name}`,
+    subject: `${withClient(by, clientRel.name)} ${how === 'download' ? 'downloaded (and so approved)' : 'approved'} a cut on ${job.name}`,
     severity: 'low',
     detail: { job_id: jobId, file: fileName },
   })
 }
 
-export async function approveDelivery(deliveryFileId: string, jobId: string, portalToken: string) {
+export async function approveDelivery(deliveryFileId: string, jobId: string, portalToken: string, claimedName?: string | null) {
   const admin = createAdminClient()
   if (!admin) return { error: 'Server misconfigured.' }
 
@@ -137,11 +159,14 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
   if (!job) return { error: 'Not authorised.' }
 
   // Make sure the file actually belongs to this job before touching it.
-  const { data: file } = await admin
-    .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
-    .eq('id', deliveryFileId)
-    .single()
+  const [{ data: file }, by] = await Promise.all([
+    admin
+      .from('delivery_files')
+      .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
+      .eq('id', deliveryFileId)
+      .single(),
+    whoIsAsking(admin, client, claimedName),
+  ])
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
   if (!file || fileJobId !== jobId) return { error: 'Not authorised.' }
   // Already approved (a second tap, or a second tab): nothing changes, so
@@ -149,7 +174,7 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
   // job back to approved even if it had moved on to delivered since.
   if (file.delivery_status === 'approved') return { success: true }
 
-  await finishApproval(admin, { client, job, file: { ...file, id: deliveryFileId }, jobId, how: 'client' })
+  await finishApproval(admin, { client, job, file: { ...file, id: deliveryFileId }, jobId, how: 'client', by })
 
   revalidatePath('/portal/')
   return { success: true }
@@ -158,7 +183,7 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
 // Approve a deliverable's photos together. The portal shows them as one
 // gallery with one Approve, so this approves every photo in the set that is
 // still awaiting a decision, with one round of emails.
-export async function approveDeliveries(deliveryFileIds: string[], jobId: string, portalToken: string) {
+export async function approveDeliveries(deliveryFileIds: string[], jobId: string, portalToken: string, claimedName?: string | null) {
   if (!deliveryFileIds.length) return { error: 'Nothing to approve.' }
   const admin = createAdminClient()
   if (!admin) return { error: 'Server misconfigured.' }
@@ -168,10 +193,13 @@ export async function approveDeliveries(deliveryFileIds: string[], jobId: string
   const job = await authorizeJob(admin, jobId, client.id)
   if (!job) return { error: 'Not authorised.' }
 
-  const { data: files } = await admin
-    .from('delivery_files')
-    .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
-    .in('id', deliveryFileIds)
+  const [{ data: files }, by] = await Promise.all([
+    admin
+      .from('delivery_files')
+      .select('id, original_name, share_token, delivery_status, mime_type, version_label, deliverables(job_id)')
+      .in('id', deliveryFileIds),
+    whoIsAsking(admin, client, claimedName),
+  ])
   const mine = (files ?? []).filter((f) => (f.deliverables as unknown as { job_id: string } | null)?.job_id === jobId)
   if (mine.length !== deliveryFileIds.length) return { error: 'Not authorised.' }
   const waiting = mine.filter((f) => f.delivery_status === 'sent' || f.delivery_status === 'viewed')
@@ -179,7 +207,7 @@ export async function approveDeliveries(deliveryFileIds: string[], jobId: string
 
   const [first, ...rest] = waiting
   await finishApproval(admin, {
-    client, job, jobId, how: 'client',
+    client, job, jobId, how: 'client', by,
     file: first,
     alsoIds: rest.map((f) => f.id),
     label: waiting.length === 1 ? first.original_name : `${waiting.length} photos`,
@@ -194,6 +222,7 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   const portalToken = formData.get('portalToken') as string
   const request = (formData.get('request') as string)?.trim()
   const fileId = (formData.get('fileId') as string | null) || null
+  const claimedName = (formData.get('who') as string | null) || null
 
   if (!deliverableId) return { error: 'Missing deliverable.' }
   if (!fileId) return { error: 'Choose which video or photo this is about.' }
@@ -218,7 +247,7 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   // The file comes from the browser, so it must belong to this deliverable.
   const [{ data: file }, requestedBy] = await Promise.all([
     admin.from('delivery_files').select('id, original_name').eq('id', fileId).eq('deliverable_id', deliverableId).maybeSingle(),
-    whoIsAsking(client),
+    whoIsAsking(admin, client, claimedName),
   ])
   if (!file) return { error: 'That file is no longer here. Refresh the page and try again.' }
 
@@ -228,6 +257,7 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
 
   const round = used + 1
   const clientRel = job.clients as unknown as { name: string; email: string | null }
+  const who = requestedBy ?? `Someone at ${clientRel?.name || 'the client'}`
 
   const { data: newRevision } = await admin
     .from('revisions').insert({ job_id: job.id, deliverable_id: deliverableId, delivery_file_id: file.id, requested_by: requestedBy, round, request }).select('id').single()
@@ -237,13 +267,13 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
     admin.from('jobs').update({ status: 'editing' }).eq('id', job.id),
     admin.from('activities').insert({
       action: 'revision_requested',
-      details: `${requestedBy ?? 'Client'} requested revision round ${round} on "${file.original_name}" (${deliverable.title})`,
+      details: `${who} requested revision round ${round} on "${file.original_name}" (${deliverable.title})`,
       job_id: job.id,
       client_id: job.client_id,
     }),
     admin.from('notifications').insert({
       title: 'Revision Requested',
-      message: `${requestedBy ?? 'Client'} requested changes on "${file.original_name}" for "${job.name}" (round ${round})`,
+      message: `${who} requested changes on "${file.original_name}" for "${job.name}" (round ${round})`,
       type: 'revision_request',
       job_id: job.id,
       client_id: job.client_id,
@@ -253,15 +283,15 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
   const adminViewing = await isAdminViewing()
   if (!adminViewing) {
     await Promise.all([
-      clientRel?.email ? sendRevisionRequestEmail(clientRel.email, clientRel.name, job.name, round, job.client_id, job.id) : Promise.resolve(),
-      sendAdminRevisionRequestedEmail(requestedBy ? `${requestedBy} (${clientRel?.name || 'your client'})` : clientRel?.name || 'Your client', `${job.name} — ${file.original_name}`, round, request, job.id, job.client_id, newRevision?.id),
+      clientRel?.email ? sendRevisionRequestEmail(clientRel.email, clientRel.name, job.name, round, job.client_id, job.id, null, { by: requestedBy, request, fileName: file.original_name }) : Promise.resolve(),
+      sendAdminRevisionRequestedEmail(withClient(requestedBy, clientRel?.name || 'Your client'), `${job.name} — ${file.original_name}`, round, request, job.id, job.client_id, newRevision?.id, requestedBy),
     ])
   }
 
   emitAssistantEvent(admin, {
     kind: 'client_action',
     key: `client_action:revision:${deliverableId}:${round}`,
-    subject: `${clientRel?.name || 'A client'} requested changes on "${file.original_name}" (${deliverable.title}) for ${job.name} (round ${round}): ${request.slice(0, 140)}`,
+    subject: `${withClient(requestedBy, clientRel?.name || 'A client')} requested changes on "${file.original_name}" (${deliverable.title}) for ${job.name} (round ${round}): ${request.slice(0, 140)}`,
     severity: 'high',
     urgent: true,
     detail: { job_id: job.id, deliverable_id: deliverableId, delivery_file_id: file.id, round },
@@ -274,7 +304,7 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
 // Every file of a job the client has just seen, in one call: one status
 // update, one notification and one email, where a file-at-a-time loop sent
 // Arlo an email per photo.
-export async function markViewedMany(deliveryFileIds: string[], jobId: string, portalToken: string) {
+export async function markViewedMany(deliveryFileIds: string[], jobId: string, portalToken: string, claimedName?: string | null) {
   if (!deliveryFileIds.length) return
   const admin = createAdminClient()
   if (!admin) return
@@ -296,17 +326,18 @@ export async function markViewedMany(deliveryFileIds: string[], jobId: string, p
   if (await isAdminViewing()) return
 
   const clientRel = job.clients as unknown as { name: string } | null
+  const by = await whoIsAsking(admin, client, claimedName)
   const what = fresh.length === 1 ? (fresh[0].original_name || 'a delivery file') : `${fresh.length} files`
   await Promise.all([
     admin.from('delivery_files').update({ delivery_status: 'viewed', viewed_at: new Date().toISOString() }).in('id', fresh.map((f) => f.id)),
-    admin.from('notifications').insert({ title: 'Portal Viewed', message: `Client viewed delivery for "${job.name}"`, type: 'portal_viewed', job_id: jobId, client_id: job.client_id }),
-    sendAdminDeliveryViewedEmail(clientRel?.name || 'Your client', job.name, what, jobId, job.client_id),
+    admin.from('notifications').insert({ title: 'Portal Viewed', message: `${by ?? 'Client'} viewed delivery for "${job.name}"`, type: 'portal_viewed', job_id: jobId, client_id: job.client_id }),
+    sendAdminDeliveryViewedEmail(withClient(by, clientRel?.name || 'Your client'), job.name, what, jobId, job.client_id),
   ])
 }
 
 // Returns { approved: true } when this download also approved the video, so the
 // portal can refresh the card.
-export async function markDownloaded(deliveryFileId: string, jobId: string, portalToken: string): Promise<{ approved?: boolean } | void> {
+export async function markDownloaded(deliveryFileId: string, jobId: string, portalToken: string, claimedName?: string | null): Promise<{ approved?: boolean } | void> {
   const admin = createAdminClient()
   if (!admin) return
 
@@ -334,8 +365,9 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
   const awaitingDecision = file.delivery_status === 'sent' || file.delivery_status === 'viewed'
   // Raw footage is never signed off, so taking it signs nothing.
   const autoApprove = isVideo && awaitingDecision && !file.archived_at && file.version_label !== 'raw_files'
+  const by = await whoIsAsking(admin, client, claimedName)
   if (autoApprove) {
-    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type, version_label: file.version_label }, jobId, how: 'download' })
+    await finishApproval(admin, { client, job, file: { id: deliveryFileId, original_name: file.original_name, share_token: file.share_token, delivery_status: file.delivery_status, mime_type: file.mime_type, version_label: file.version_label }, jobId, how: 'download', by })
     revalidatePath('/portal/')
   }
 
@@ -345,9 +377,9 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
   // one notification and email per run of downloads, not one per file.
   const quiet = autoApprove || await emailedRecently(admin, jobId, ['admin_file_downloaded'])
   await Promise.all([
-    admin.from('activities').insert({ action: 'delivery_downloaded', details: `Client downloaded "${fileName}"`, job_id: jobId, client_id: job.client_id }),
-    quiet ? Promise.resolve() : admin.from('notifications').insert({ title: 'File Downloaded', message: `Client downloaded "${fileName}" for "${job.name}"`, type: 'delivery_downloaded', job_id: jobId, client_id: job.client_id }),
-    quiet ? Promise.resolve() : sendAdminFileDownloadedEmail(clientRel?.name || 'Your client', job.name, fileName, jobId, job.client_id),
+    admin.from('activities').insert({ action: 'delivery_downloaded', details: `${by ?? 'Client'} downloaded "${fileName}"`, job_id: jobId, client_id: job.client_id }),
+    quiet ? Promise.resolve() : admin.from('notifications').insert({ title: 'File Downloaded', message: `${by ?? 'Client'} downloaded "${fileName}" for "${job.name}"`, type: 'delivery_downloaded', job_id: jobId, client_id: job.client_id }),
+    quiet ? Promise.resolve() : sendAdminFileDownloadedEmail(withClient(by, clientRel?.name || 'Your client'), job.name, fileName, jobId, job.client_id),
   ])
   return autoApprove ? { approved: true } : undefined
 }

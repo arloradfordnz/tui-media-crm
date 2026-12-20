@@ -2,6 +2,8 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
 import { isPhotoMime, isVideoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
 import { getContentBacklog, type ClientBacklog } from '@/lib/content-backlog'
+import { portalPeopleNames } from '@/lib/portal-people-names'
+import { getClientSession } from '@/lib/client-auth'
 
 /**
  * Everything a client may see, for one client.
@@ -29,7 +31,7 @@ export async function loadPortalData(client: PortalClient) {
   const monthStart = `${today.slice(0, 7)}-01`
 
   // Jobs (with deliverables) and documents don't depend on each other.
-  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }, { data: photoRows }] = await Promise.all([
+  const [{ data: jobs }, { data: documents }, { data: proposals }, backlog, { data: shoots }, { data: photoRows }, people, session] = await Promise.all([
     supabase
       .from('jobs')
       .select(`
@@ -78,6 +80,11 @@ export async function loadPortalData(client: PortalClient) {
       .eq('client_id', client.id)
       .eq('status', 'ready')
       .order('created_at', { ascending: false }),
+    // Everyone in this client's portal, so the emailed link (one link for
+    // all of them) can ask which of them is looking.
+    portalPeopleNames(supabase, client).catch(() => [] as string[]),
+    // Signed in as one of them: no need to ask.
+    getClientSession().catch(() => null),
   ])
 
   // The project each shoot is for, from the jobs already loaded above.
@@ -218,6 +225,10 @@ export async function loadPortalData(client: PortalClient) {
     // The portal's server actions still authorise by token. A signed-in client
     // gets their own token passed as a prop rather than carried in the URL.
     portalToken: client.portal_token ?? '',
+    // Who is using the portal, when the server knows (a signed-in account of
+    // this client's), and the names to pick from when it doesn't.
+    viewer: session?.clientId === client.id ? (session.personName ?? client.contact_person ?? null) : null,
+    people,
     jobs: jobsResolved,
     photos,
     progress,
