@@ -18,7 +18,10 @@ export async function login(prevState: { error?: string } | undefined, formData:
     return { error: 'Invalid email or password.' }
   }
 
-  redirect('/dashboard')
+  // Back to where they were going (the connector consent screen), but only to
+  // paths inside this app that a sign-in is expected to lead to.
+  const next = String(formData.get('next') ?? '')
+  redirect(next.startsWith('/oauth/authorize?') ? next : '/dashboard')
 }
 
 export async function logout() {

@@ -4,11 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { sendRevisionResponseEmail } from '@/lib/email'
-import { findDuplicateJobName, type DuplicateJobMatch } from '@/lib/job-naming'
-import { syncShootEvent, removeShootEvent } from '@/lib/job-calendar'
+import type { DuplicateJobMatch } from '@/lib/job-naming'
+import { removeShootEvent } from '@/lib/job-calendar'
 import { after } from 'next/server'
-import { createAdminClient } from '@/lib/supabase-admin'
-import { addFirstLocation } from '@/lib/job-locations'
+// What a job save does lives in lib/crm/jobs.ts, which the MCP tools call too.
+import { createJob as createJobRecord, updateJob as updateJobRecord, setJobStatus } from '@/lib/crm/jobs'
 
 export async function createJob(
   prevState: { error?: string; duplicate?: DuplicateJobMatch } | undefined,
@@ -16,24 +16,13 @@ export async function createJob(
 ) {
   const name = formData.get('name') as string
   const clientId = formData.get('clientId') as string
-  const jobType = formData.get('jobType') as string
-  const shootDate = formData.get('shootDate') as string
-  const shootLocation = formData.get('shootLocation') as string
-  const quoteValue = formData.get('quoteValue') as string
-  const expectedAmount = formData.get('expectedAmount') as string
-  const expectedPaymentDate = formData.get('expectedPaymentDate') as string
   const tasksJson = formData.get('tasks') as string
   const deliverablesJson = formData.get('deliverables') as string
-  const confirmDuplicate = formData.get('confirmDuplicate') === 'true'
   // The answers to the type-specific step. Everything with a column of its own
   // goes to that column; the rest arrives already formatted as `notes`.
-  const notes = formData.get('notes') as string
-  const adPlatform = formData.get('adPlatform') as string | null
-  const adAccountRef = formData.get('adAccountRef') as string | null
-  const adSpendBudget = formData.get('adSpendBudget') as string | null
-  const campaignLaunchedAt = formData.get('campaignLaunchedAt') as string | null
-  // Retainer terms and lead economics belong to the CLIENT, not to one month
-  // of work — the wizard asks them here because this is when they come up, and
+  //
+  // Retainer terms and lead economics belong to the CLIENT, not to one month of
+  // work — the wizard asks them here because this is when they come up, and
   // they are written back to the client record so the next month's job, the
   // content backlog and the assistant all read the same numbers.
   const clientMonthlyRetainer = formData.get('clientMonthlyRetainer') as string | null
@@ -54,125 +43,51 @@ export async function createJob(
     return { error: 'Invalid tasks or deliverables data — please retry.' }
   }
 
-  const supabase = await createServerSupabaseClient()
-
-  // Same job name for the same client, e.g. creating "July Content" when
-  // "Team Bainbridge — July Content" already exists, is almost always a
-  // mistake (or a duplicate of what's already tracked), not an intentional
-  // second job. Two different clients sharing a month-based name is normal
-  // and isn't flagged. Skipped once the form resubmits with confirmDuplicate.
-  if (!confirmDuplicate) {
-    const dup = await findDuplicateJobName(supabase, clientId, name)
-    if (dup) return { duplicate: dup }
-  }
-
-  const { data: job, error } = await supabase.from('jobs').insert({
-    name,
-    client_id: clientId,
-    job_type: jobType || null,
-    shoot_date: shootDate ? new Date(shootDate).toISOString() : null,
-    shoot_location: shootLocation || null,
-    quote_value: quoteValue ? parseFloat(quoteValue) : null,
-    expected_amount: expectedAmount ? parseFloat(expectedAmount) : null,
-    expected_payment_date: expectedPaymentDate || null,
-    notes: notes || null,
-    // Only sent on a video ad project, so a retainer never writes nulls over
-    // columns its form never showed. Leaving campaign_ends_at unset lets the
-    // DB trigger derive it as a month after launch.
-    ...(formData.has('adPlatform')
-      ? {
-          ad_platform: adPlatform || null,
-          ad_account_ref: adAccountRef || null,
-          ad_spend_budget: adSpendBudget ? parseFloat(adSpendBudget) : null,
-          campaign_launched_at: campaignLaunchedAt ? new Date(campaignLaunchedAt).toISOString() : null,
-        }
-      : {}),
-  }).select('id').single()
-
-  if (error || !job) return { error: error?.message || 'Failed to create job.' }
-
-  // The first shoot location, with its return km for the mileage log. A maps
-  // lookup is a second or so, so it runs after the redirect rather than
-  // holding up "the new job took a while to show up".
-  if (shootLocation?.trim()) {
-    const pick = {
-      id: (formData.get('shootLocationPlaceId') as string) || null,
-      main: (formData.get('shootLocationMain') as string) || '',
-      secondary: (formData.get('shootLocationSecondary') as string) || '',
-      text: shootLocation.trim(),
-    }
-    const session = (formData.get('shootLocationSession') as string) || undefined
-    const jobId = job.id
-    after(async () => {
-      const db = createAdminClient()
-      if (db) await addFirstLocation(db, jobId, pick, session, shootDate || null).catch((e) => console.error('[jobs] first location failed', e))
-    })
-  }
-
-  if (parsedTasks) {
-    if (parsedTasks.length > 0) {
-      await supabase.from('job_tasks').insert(
-        parsedTasks.map((t, i) => ({ job_id: job.id, phase: t.phase, title: t.title, sort_order: i }))
-      )
-    }
-  } else if (jobType) {
-    const { data: template } = await supabase
-      .from('job_templates')
-      .select('id, template_tasks(phase, title, sort_order), template_deliverables(title, description, sort_order)')
-      .eq('job_type', jobType)
-      .single()
-
-    if (template) {
-      const templateTasks = template.template_tasks as { phase: string; title: string; sort_order: number }[]
-      const templateDeliverables = template.template_deliverables as { title: string; description: string | null; sort_order: number }[]
-      await Promise.all([
-        templateTasks?.length
-          ? supabase.from('job_tasks').insert(
-              templateTasks.map((t) => ({ job_id: job.id, phase: t.phase, title: t.title, sort_order: t.sort_order }))
-            ).then(() => null)
-          : Promise.resolve(null),
-        // Skipped when the wizard already built the list — a retainer month's
-        // deliverables are its own answers (n videos across the chosen
-        // platforms), not the template's.
-        templateDeliverables?.length && !parsedDeliverables?.length
-          ? supabase.from('deliverables').insert(
-              templateDeliverables.map((d) => ({ job_id: job.id, title: d.title, description: d.description }))
-            ).then(() => null)
-          : Promise.resolve(null),
-      ])
-    }
-  }
-
-  if (parsedDeliverables && parsedDeliverables.length > 0) {
-    await supabase.from('deliverables').insert(
-      parsedDeliverables.map((d) => ({ job_id: job.id, title: d.title, description: d.description || null }))
-    )
-  }
-
   // Write the client-level answers back, skipping any the form left blank so a
   // half-filled wizard can't erase a figure that was already on the record.
-  const clientPatch: Record<string, number> = {}
+  const clientPatch: { monthly_retainer?: number; videos_per_month?: number; shoots_per_month?: number; customer_value?: number } = {}
   if (clientMonthlyRetainer) clientPatch.monthly_retainer = parseFloat(clientMonthlyRetainer)
   if (clientVideosPerMonth) clientPatch.videos_per_month = parseInt(clientVideosPerMonth, 10)
   if (clientShootsPerMonth) clientPatch.shoots_per_month = parseInt(clientShootsPerMonth, 10)
   if (clientCustomerValue) clientPatch.customer_value = parseFloat(clientCustomerValue)
 
-  // None of these three depends on the others, and every one of them is a
-  // round trip the browser is sitting on: `redirect()` from a server action
-  // makes the caller wait for the destination to render, so the action's own
-  // latency is felt directly as "the new job took a while to show up".
-  await Promise.all([
-    supabase.from('activities').insert({
-      action: 'job_created',
-      details: `Job "${name}" created`,
-      job_id: job.id,
-      client_id: clientId,
-    }),
-    Object.keys(clientPatch).length > 0
-      ? supabase.from('clients').update(clientPatch).eq('id', clientId)
-      : Promise.resolve(),
-    syncShootEvent(supabase, job.id),
-  ])
+  const quoteValue = formData.get('quoteValue') as string
+  const expectedAmount = formData.get('expectedAmount') as string
+
+  const supabase = await createServerSupabaseClient()
+  const res = await createJobRecord(supabase, {
+    name,
+    clientId,
+    jobType: formData.get('jobType') as string,
+    shootDate: formData.get('shootDate') as string,
+    shootLocation: formData.get('shootLocation') as string,
+    quoteValue: quoteValue ? parseFloat(quoteValue) : null,
+    expectedAmount: expectedAmount ? parseFloat(expectedAmount) : null,
+    expectedPaymentDate: formData.get('expectedPaymentDate') as string,
+    notes: formData.get('notes') as string,
+    // Only sent on a video ad project, so a retainer never writes nulls over
+    // columns its form never showed.
+    campaign: formData.has('adPlatform')
+      ? {
+          adPlatform: formData.get('adPlatform') as string,
+          adAccountRef: formData.get('adAccountRef') as string,
+          adSpendBudget: formData.get('adSpendBudget') ? parseFloat(formData.get('adSpendBudget') as string) : null,
+          campaignLaunchedAt: formData.get('campaignLaunchedAt') as string,
+        }
+      : undefined,
+    tasks: parsedTasks,
+    deliverables: parsedDeliverables,
+    clientPatch,
+    confirmDuplicate: formData.get('confirmDuplicate') === 'true',
+    locationPick: {
+      id: (formData.get('shootLocationPlaceId') as string) || null,
+      main: (formData.get('shootLocationMain') as string) || '',
+      secondary: (formData.get('shootLocationSecondary') as string) || '',
+    },
+    locationSession: (formData.get('shootLocationSession') as string) || undefined,
+  }, after)
+  if (res.error !== undefined) return { error: res.error }
+  if (res.duplicate) return { duplicate: res.duplicate }
 
   revalidatePath('/dashboard/jobs')
   revalidatePath('/dashboard/calendar')
@@ -184,40 +99,27 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
   const jobId = formData.get('jobId') as string
   const name = formData.get('name') as string
   const shootDate = formData.get('shootDate') as string
-  const shootLocation = formData.get('shootLocation') as string
   const quoteValue = formData.get('quoteValue') as string
   const expectedAmount = formData.get('expectedAmount') as string
-  const expectedPaymentDate = formData.get('expectedPaymentDate') as string
   const estimatedHours = formData.get('estimatedHours') as string
-  const notes = formData.get('notes') as string
   const status = formData.get('status') as string
-  const adPlatform = formData.get('adPlatform') as string | null
-  const adAccountRef = formData.get('adAccountRef') as string | null
   const adSpendBudget = formData.get('adSpendBudget') as string | null
-  const campaignLaunchedAt = formData.get('campaignLaunchedAt') as string | null
-  const campaignEndsAt = formData.get('campaignEndsAt') as string | null
-  const handoverAt = formData.get('handoverAt') as string | null
 
   if (!name) return { error: 'Job name is required.' }
 
   const supabase = await createServerSupabaseClient()
-  const { data: job } = await supabase.from('jobs').select('status, client_id, name').eq('id', jobId).single()
-  if (!job) return { error: 'Job not found.' }
-
-  const statusChanged = status && status !== job.status
-
-  const { error: updateError } = await supabase.from('jobs').update({
+  const res = await updateJobRecord(supabase, jobId, {
     name,
-    shoot_date: shootDate ? new Date(shootDate).toISOString() : null,
+    shootDate: shootDate || null,
     // The job page edits locations in its own Shoot locations card (which
     // keeps shoot_location equal to the first one), so this form no longer
     // sends the field. Absent must mean "leave it", not "clear it".
-    ...(formData.has('shootLocation') ? { shoot_location: shootLocation || null } : {}),
-    quote_value: quoteValue ? parseFloat(quoteValue) : null,
-    expected_amount: expectedAmount ? parseFloat(expectedAmount) : null,
-    expected_payment_date: expectedPaymentDate || null,
-    estimated_hours: estimatedHours ? parseFloat(estimatedHours) : 0,
-    notes: notes || null,
+    ...(formData.has('shootLocation') ? { shootLocation: (formData.get('shootLocation') as string) || null } : {}),
+    quoteValue: quoteValue ? parseFloat(quoteValue) : null,
+    expectedAmount: expectedAmount ? parseFloat(expectedAmount) : null,
+    expectedPaymentDate: (formData.get('expectedPaymentDate') as string) || null,
+    estimatedHours: estimatedHours ? parseFloat(estimatedHours) : 0,
+    notes: (formData.get('notes') as string) || null,
     ...(status ? { status } : {}),
     // The campaign block only renders on video ad projects, so on every other
     // job these keys are absent from the FormData entirely. Keying off
@@ -228,31 +130,18 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
     // never on the form at all.
     ...(formData.has('adPlatform')
       ? {
-          ad_platform: adPlatform || null,
-          ad_account_ref: adAccountRef || null,
-          ad_spend_budget: adSpendBudget ? parseFloat(adSpendBudget) : null,
-          campaign_launched_at: campaignLaunchedAt ? new Date(campaignLaunchedAt).toISOString() : null,
-          // Left blank, the DB trigger sets this to a month after launch.
-          campaign_ends_at: campaignEndsAt ? new Date(campaignEndsAt).toISOString() : null,
-          handover_at: handoverAt ? new Date(handoverAt).toISOString() : null,
+          campaign: {
+            adPlatform: formData.get('adPlatform') as string,
+            adAccountRef: formData.get('adAccountRef') as string,
+            adSpendBudget: adSpendBudget ? parseFloat(adSpendBudget) : null,
+            campaignLaunchedAt: formData.get('campaignLaunchedAt') as string,
+            campaignEndsAt: formData.get('campaignEndsAt') as string,
+            handoverAt: formData.get('handoverAt') as string,
+          },
         }
       : {}),
-    // Stamp delivery once, on the transition — revenue is bucketed by this,
-    // so it must not drift when the job is edited later.
-    ...(statusChanged && status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
-  }).eq('id', jobId)
-  // A failed save used to fall through to the redirect, so the form closed as
-  // if it had worked and the edit was simply gone.
-  if (updateError) return { error: `Couldn't save the job: ${updateError.message}` }
-
-  if (statusChanged) {
-    await logStatusChange(jobId, job.client_id, name, status)
-  }
-
-  // Runs on every save, not just when the date visibly changed: the job name
-  // and location are on the event too, and reconciling unconditionally is
-  // cheaper than deciding whether it was needed.
-  await syncShootEvent(supabase, jobId)
+  })
+  if (res.error) return { error: res.error }
 
   revalidatePath('/dashboard/jobs')
   revalidatePath(`/dashboard/jobs/${jobId}`)
@@ -260,28 +149,9 @@ export async function updateJob(prevState: { error?: string } | undefined, formD
   redirect(`/dashboard/jobs/${jobId}`)
 }
 
-async function logStatusChange(jobId: string, clientId: string | null, jobName: string, newStatus: string) {
-  const supabase = await createServerSupabaseClient()
-  await Promise.all([
-    supabase.from('activities').insert({ action: 'status_changed', details: `Status changed to ${newStatus}`, job_id: jobId, client_id: clientId }),
-    supabase.from('notifications').insert({ title: 'Job Status Updated', message: `"${jobName}" is now ${newStatus}`, type: 'status_change', job_id: jobId, client_id: clientId }),
-  ])
-}
-
 export async function updateJobStatus(jobId: string, newStatus: string) {
   const supabase = await createServerSupabaseClient()
-  const { data: job } = await supabase.from('jobs').select('client_id, name, status').eq('id', jobId).single()
-  if (!job) throw new Error('Job not found.')
-
-  // Thrown, not returned: the quick status menu changes the badge before this
-  // runs and reverts it when the call fails, which it could not do while a
-  // refused update (a status the database rejects) still reported success.
-  const { error } = await supabase.from('jobs').update({
-    status: newStatus,
-    ...(newStatus === 'delivered' && job.status !== 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
-  }).eq('id', jobId)
-  if (error) throw new Error(`Couldn't change the status: ${error.message}`)
-  await logStatusChange(jobId, job.client_id, job.name, newStatus)
+  await setJobStatus(supabase, jobId, newStatus)
 
   revalidatePath('/dashboard/jobs')
   revalidatePath(`/dashboard/jobs/${jobId}`)

@@ -20,6 +20,8 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { secretMatches } from '@/lib/secure-compare'
 import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor } from '@/lib/application-fields'
 import { parseEnquiryDate, checkDate, draftWeddingReply, longDate } from '@/lib/wedding-enquiry'
+// The "is this person already a client" rules are shared with the MCP add_lead tool.
+import { findClientByEmail, repeatEnquiryPatch } from '@/lib/crm/leads'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export const runtime = 'nodejs'
@@ -75,64 +77,6 @@ function cleanPayload(raw: unknown): Payload {
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = String(v)
   }
   return out as Payload
-}
-
-type ExistingClient = {
-  id: string
-  notes: string | null
-  status: string | null
-  pipeline_stage: string | null
-  name: string | null
-  contact_person: string | null
-  first_contact: string | null
-  lead_source: string | null
-  brand: string | null
-  client_category: string | null
-}
-
-/**
- * The client this email already belongs to, if any.
- *
- * Matched without regard to case: emails Arlo typed in by hand keep their
- * capitals, and an exact match missed them and made a duplicate client.
- * limit(1), not maybeSingle(), which errors (and so also made a duplicate)
- * when two rows already share the address.
- */
-async function findClientByEmail(supabase: SupabaseClient, email: string): Promise<ExistingClient | null> {
-  const { data } = await supabase
-    .from('clients')
-    .select('id, notes, status, pipeline_stage, name, contact_person, first_contact, lead_source, brand, client_category')
-    .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c))
-    .order('created_at', { ascending: true })
-    .limit(1)
-  return (data?.[0] as ExistingClient | undefined) ?? null
-}
-
-/**
- * What a repeat enquiry may change on an existing client.
- *
- * Only what this enquiry actually answered: writing its nulls over an earlier
- * enquiry would erase answers the client gave the first time. And who they are
- * is Arlo's record, not the form's: the name he tidied, the brand and kind of
- * work he set, and above all when they FIRST got in touch, which a repeat
- * enquiry used to reset to today. Those only fill a gap.
- */
-const KEEP_IF_SET = ['name', 'contact_person', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
-
-function repeatEnquiryPatch(fields: Record<string, unknown>, existing: ExistingClient, note: string) {
-  const keep = KEEP_IF_SET as readonly string[]
-  const answered = Object.fromEntries(
-    Object.entries(fields).filter(([k, v]) =>
-      keep.includes(k) ? v !== null && !existing[k as (typeof KEEP_IF_SET)[number]] : v !== null),
-  )
-  return {
-    ...answered,
-    // Never demote a client who is already won or active back to a lead just
-    // because they got in touch again about a second project.
-    status: existing.status === 'lead' ? 'lead' : existing.status,
-    pipeline_stage: existing.pipeline_stage === 'won' ? 'won' : 'enquiry',
-    notes: [existing.notes, note].filter(Boolean).join('\n\n'),
-  }
 }
 
 export async function POST(req: Request) {

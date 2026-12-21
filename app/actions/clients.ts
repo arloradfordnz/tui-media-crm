@@ -4,9 +4,9 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
-import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor } from '@/lib/application-fields'
 import { sendPortalLogin } from '@/lib/send-to-client'
-import { normalizeBrand } from '@/lib/brand'
+// What saving a client does lives in lib/crm/clients.ts, which the MCP tools call too.
+import { insertClient, updateClient as updateClientRecord, CLIENT_STATUSES, CLIENT_CATEGORIES } from '@/lib/crm/clients'
 import { deleteClientAndLeftovers } from '@/lib/client-delete'
 
 // Service-role client that bypasses RLS. Used for cleanup on tables where the
@@ -35,33 +35,27 @@ export async function createClient(prevState: { error?: string } | undefined, fo
 
   if (!name) return { error: 'Client / business name is required.' }
 
-  const tags = tagsRaw ? JSON.stringify(tagsRaw.split(',').map((t: string) => t.trim()).filter(Boolean)) : null
-  const monthlyRetainer = monthlyRetainerRaw ? parseFloat(monthlyRetainerRaw) : null
-  const shootsPerMonth = shootsPerMonthRaw ? parseInt(shootsPerMonthRaw, 10) : null
-  const videosPerMonth = videosPerMonthRaw ? parseInt(videosPerMonthRaw, 10) : null
-
   const supabase = await createServerSupabaseClient()
-  const { data: created, error } = await supabase.from('clients').insert({
+  const created = await insertClient(supabase, {
     name,
-    contact_person: contactPerson || null,
-    email: email || null,
-    phone: phone || null,
-    location: location || null,
-    lead_source: leadSource || null,
-    first_contact: firstContact ? new Date(firstContact).toISOString() : null,
-    pipeline_stage: pipelineStage || 'enquiry',
-    status: status || 'lead',
-    client_category: clientCategory || null,
-    industry: industry || null,
-    brand: normalizeBrand(brand),
-    notes: notes || null,
-    tags,
-    monthly_retainer: monthlyRetainer,
-    shoots_per_month: shootsPerMonth,
-    videos_per_month: videosPerMonth,
-  }).select('id').single()
-
-  if (error || !created) return { error: error?.message ?? 'Could not create the client.' }
+    contactPerson,
+    email,
+    phone,
+    location,
+    leadSource,
+    firstContact,
+    pipelineStage,
+    status,
+    clientCategory,
+    industry,
+    brand,
+    notes,
+    tags: tagsRaw ? tagsRaw.split(',').map((t: string) => t.trim()).filter(Boolean) : null,
+    monthlyRetainer: monthlyRetainerRaw ? parseFloat(monthlyRetainerRaw) : null,
+    shootsPerMonth: shootsPerMonthRaw ? parseInt(shootsPerMonthRaw, 10) : null,
+    videosPerMonth: videosPerMonthRaw ? parseInt(videosPerMonthRaw, 10) : null,
+  })
+  if (created.error !== undefined) return { error: created.error }
 
   revalidatePath('/dashboard/clients')
 
@@ -114,52 +108,44 @@ export async function updateClient(prevState: { error?: string } | undefined, fo
 
   if (!name) return { error: 'Client / business name is required.' }
 
-  const tags = tagsRaw ? JSON.stringify(tagsRaw.split(',').map((t: string) => t.trim()).filter(Boolean)) : null
-  const monthlyRetainer = monthlyRetainerRaw ? parseFloat(monthlyRetainerRaw) : null
-  const shootsPerMonth = shootsPerMonthRaw ? parseInt(shootsPerMonthRaw, 10) : null
   const isVolunteer = formData.get('isVolunteer') === 'volunteer'
   // The videos-per-month dropdown carries 'open' for "No set amount".
   const videosOpenEnded = videosPerMonthRaw === 'open'
-  const videosPerMonth = !videosOpenEnded && videosPerMonthRaw ? parseInt(videosPerMonthRaw, 10) || null : null
 
   const supabase = await createServerSupabaseClient()
-  const { error } = await supabase.from('clients').update({
-    is_volunteer: isVolunteer,
-    videos_open_ended: videosOpenEnded,
+  const res = await updateClientRecord(supabase, clientId, {
+    isVolunteer,
+    videosOpenEnded,
     name,
-    contact_person: contactPerson || null,
-    email: email || null,
-    phone: phone || null,
-    location: location || null,
-    lead_source: leadSource || null,
-    first_contact: firstContact ? new Date(firstContact).toISOString() : null,
-    pipeline_stage: pipelineStage || 'enquiry',
+    contactPerson,
+    email,
+    phone,
+    location,
+    leadSource,
+    firstContact,
+    pipelineStage: pipelineStage || 'enquiry',
     status: status || 'lead',
-    client_category: clientCategory || null,
-    industry: industry || null,
-    brand: normalizeBrand(brand),
+    clientCategory,
+    industry,
+    brand,
     // The application answers. Editable rather than read-only because plenty of
     // these arrive over the phone rather than through the form on the site.
-    sells: sells || null,
-    interest: interest || null,
-    customer_value_band: customerValueBand || null,
-    ad_spend_band: adSpendBand || null,
-    // The number is derived from the band (a midpoint), because the new-job
-    // form and Insights still read it. Unanswered stays null.
-    customer_value: approxFor(CUSTOMER_VALUE_OPTIONS, customerValueBand),
-    ad_spend_budget: approxFor(AD_SPEND_OPTIONS, adSpendBand),
-    decision_maker: decisionMaker || null,
-    capacity: capacity || null,
-    timeline: timeline || null,
-    notes: notes || null,
-    tags,
-    monthly_retainer: monthlyRetainer,
-    shoots_per_month: shootsPerMonth,
-    videos_per_month: videosPerMonth,
-    retainer_paused_from: /^\d{4}-\d{2}$/.test(retainerPausedFrom ?? '') ? `${retainerPausedFrom}-01` : null,
-  }).eq('id', clientId)
-
-  if (error) return { error: error.message }
+    sells,
+    interest,
+    customerValueBand,
+    adSpendBand,
+    decisionMaker,
+    capacity,
+    timeline,
+    notes,
+    tags: tagsRaw ? tagsRaw.split(',').map((t: string) => t.trim()).filter(Boolean) : null,
+    monthlyRetainer: monthlyRetainerRaw ? parseFloat(monthlyRetainerRaw) : null,
+    shootsPerMonth: shootsPerMonthRaw ? parseInt(shootsPerMonthRaw, 10) : null,
+    videosPerMonth: !videosOpenEnded && videosPerMonthRaw ? parseInt(videosPerMonthRaw, 10) || null : null,
+    // A month input posts '2026-08'; stored as the 1st of that month.
+    retainerPausedFrom: /^\d{4}-\d{2}$/.test(retainerPausedFrom ?? '') ? retainerPausedFrom : null,
+  })
+  if (res.error) return { error: res.error }
 
   revalidatePath('/dashboard/clients')
   revalidatePath(`/dashboard/clients/${clientId}`)
@@ -167,11 +153,10 @@ export async function updateClient(prevState: { error?: string } | undefined, fo
 }
 
 export async function updateClientStatus(clientId: string, status: string) {
-  const allowed = ['active', 'lead', 'past', 'archived']
-  if (!allowed.includes(status)) return { error: 'Invalid status.' }
+  if (!(CLIENT_STATUSES as readonly string[]).includes(status)) return { error: 'Invalid status.' }
   const supabase = await createServerSupabaseClient()
-  const { error } = await supabase.from('clients').update({ status }).eq('id', clientId)
-  if (error) return { error: error.message }
+  const res = await updateClientRecord(supabase, clientId, { status })
+  if (res.error) return { error: res.error }
   revalidatePath('/dashboard/clients')
   revalidatePath(`/dashboard/clients/${clientId}`)
   return { ok: true }
@@ -181,11 +166,10 @@ export async function updateClientCategory(clientId: string, category: string | 
   // 'video_ads' is the post-rebrand offer; the rest stay for the retainer
   // clients still on the books. Leaving it off this list silently rejected
   // every attempt to categorise a new client from the list view.
-  const allowed = ['video_ads', 'retainer', 'marketing', 'one_off', 'events', 'wedding', null]
-  if (!allowed.includes(category)) return { error: 'Invalid category.' }
+  if (category !== null && !(CLIENT_CATEGORIES as readonly string[]).includes(category)) return { error: 'Invalid category.' }
   const supabase = await createServerSupabaseClient()
-  const { error } = await supabase.from('clients').update({ client_category: category }).eq('id', clientId)
-  if (error) return { error: error.message }
+  const res = await updateClientRecord(supabase, clientId, { clientCategory: category })
+  if (res.error) return { error: res.error }
   revalidatePath('/dashboard/clients')
   revalidatePath('/dashboard/jobs')
   revalidatePath(`/dashboard/clients/${clientId}`)
@@ -195,8 +179,8 @@ export async function updateClientCategory(clientId: string, category: string | 
 /** Volunteer (unpaid) or paid, from the Type menu on the Clients list. */
 export async function updateClientVolunteer(clientId: string, volunteer: boolean) {
   const supabase = await createServerSupabaseClient()
-  const { error } = await supabase.from('clients').update({ is_volunteer: volunteer }).eq('id', clientId)
-  if (error) return { error: error.message }
+  const res = await updateClientRecord(supabase, clientId, { isVolunteer: volunteer })
+  if (res.error) return { error: res.error }
   revalidatePath('/dashboard/clients')
   revalidatePath('/dashboard/jobs')
   revalidatePath(`/dashboard/clients/${clientId}`)
