@@ -1947,7 +1947,7 @@ export async function executeTool(
     case 'prepare_contract': {
       const clientId = input.client_id as string
       const [client, jobs, docs, emails, proposalRes] = await Promise.all([
-        supabase.from('clients').select('name, legal_name, entity_type, contact_person, email, phone, location, status, client_category, monthly_retainer, shoots_per_month, videos_per_month, retainer_paused_from, notes').eq('id', clientId).single(),
+        supabase.from('clients').select('name, legal_name, entity_type, contact_person, email, phone, location, status, client_category, interest, monthly_retainer, shoots_per_month, videos_per_month, retainer_paused_from, notes').eq('id', clientId).single(),
         supabase.from('jobs').select('id, name, status, job_type, shoot_date, shoot_location, quote_value, notes, deliverables(title)').eq('client_id', clientId).order('created_at', { ascending: false }).limit(8),
         supabase.from('documents').select('id, name, created_at, content').eq('client_id', clientId).eq('doc_type', 'contract').order('created_at', { ascending: false }).limit(5),
         supabase.from('client_emails').select('subject, heading, summary, received_at').eq('client_id', clientId).order('received_at', { ascending: false }).limit(5),
@@ -2683,7 +2683,7 @@ export async function executeTool(
       const clientId = input.client_id as string
       const jobId = (input.job_id as string) || null
       const [client, jobs, emails, job, existing] = await Promise.all([
-        supabase.from('clients').select('name, contact_person, email, location, status, client_category, monthly_retainer, shoots_per_month, videos_per_month, notes').eq('id', clientId).single(),
+        supabase.from('clients').select('name, contact_person, email, location, status, client_category, interest, monthly_retainer, shoots_per_month, videos_per_month, notes').eq('id', clientId).single(),
         supabase.from('jobs').select('id, name, status, job_type, shoot_date, quote_value').eq('client_id', clientId).not('status', 'in', '("delivered","handed_over","cancelled")').order('created_at', { ascending: false }).limit(6),
         supabase.from('client_emails').select('subject, heading, summary, received_at').eq('client_id', clientId).order('received_at', { ascending: false }).limit(5),
         jobId ? supabase.from('jobs').select('id, name, job_type, status, shoot_date, shoot_location, quote_value, notes, deliverables(title)').eq('id', jobId).maybeSingle() : Promise.resolve({ data: null }),

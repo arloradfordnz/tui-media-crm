@@ -234,8 +234,11 @@ worth, what they will spend, who signs it off and whether they could handle more
 work. That is the information that decides whether a lead is worth a call.
 
 It now lands in two places: the email to hello@tuimedia.nz, as before, and a
-client record with **Client type: Video Ads**, the answers filled into the
-**Application** block on the Details tab, and the raw wording kept in the notes.
+client record with the answers filled into the **Application** block on the
+Details tab, and the raw wording kept in the notes. An event enquiry gets the
+events client type. A monthly content enquiry gets none, so it stays off the
+Retainers page: set the type to **Social media** yourself when they sign up,
+which is what starts their monthly job and shoot reminders.
 Applying twice updates the existing record instead of making a second one, and
 an existing client applying again is not knocked back to "lead".
 

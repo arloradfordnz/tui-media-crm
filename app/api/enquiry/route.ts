@@ -143,9 +143,12 @@ export async function POST(req: Request) {
     first_contact: new Date().toISOString(),
     pipeline_stage: 'enquiry',
     status: 'lead',
-    // The site offers monthly content and event videos. Monthly is social
-    // media (stored as 'retainer'); an event is events; anything else one-off.
-    client_category: body.interest === 'Monthly content' ? 'retainer' : /event/i.test(body.interest ?? '') ? 'events' : 'one_off',
+    // The site offers monthly content and event videos. An event is events,
+    // anything else one-off. Monthly content is left blank: 'retainer' means a
+    // client actually on one, and setting it here put every enquiry, test runs
+    // included, on the Retainers page and in the shoot nudges. What they asked
+    // for is in `interest`; Arlo sets the type when they sign up.
+    client_category: body.interest === 'Monthly content' ? null : /event/i.test(body.interest ?? '') ? 'events' : 'one_off',
     brand: 'tui_media',
     sells: body.sell?.trim() || null,
     interest: body.interest?.trim() || null,

@@ -49,6 +49,7 @@ type ClientCtx = {
   videos_per_month?: number | null
   shoots_per_month?: number | null
   client_category?: string | null
+  interest?: string | null
 }
 
 type JobCtx = {
@@ -280,7 +281,10 @@ export function classifyEngagement(job: JobCtx | null, client: ClientCtx): Engag
     if (/\bads?\b|campaign/i.test(text) || job.job_type === 'commercial' || job.job_type === 'marketing') return 'video_ad_project'
     return 'other'
   }
-  return client.client_category === 'retainer' || client.monthly_retainer ? 'monthly_retainer' : 'video_ad_project'
+  // A website enquiry for monthly content has no client type until it is won,
+  // only what they asked for.
+  const askedForMonthly = !client.client_category && /monthly/i.test(client.interest ?? '')
+  return client.client_category === 'retainer' || client.monthly_retainer || askedForMonthly ? 'monthly_retainer' : 'video_ad_project'
 }
 
 // These used to be asked every time and answered the same way every time:
