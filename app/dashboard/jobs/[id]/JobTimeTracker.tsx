@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState, useTransition } from 'react'
 import { Play, Square, Plus, Trash2, Pencil, X, Check, Timer, DollarSign } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
+import CustomCheckbox from '@/components/CustomCheckbox'
 import Field from '@/components/Field'
 import DatePicker from '@/components/DatePicker'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
@@ -369,9 +370,7 @@ export default function JobTimeTracker({
               <input name="description" placeholder="Optional note..." className="field-input text-sm" />
       </Field>
             <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                <input type="checkbox" name="billable" defaultChecked /> Billable
-              </label>
+              <CustomCheckbox name="billable" defaultChecked label="Billable" />
               <div className="flex gap-2">
                 {manualState?.error && <span className="text-xs" style={{ color: 'var(--danger)' }}>{manualState.error}</span>}
                 <button type="submit" disabled={manualPending} className="btn-primary">{manualPending ? '...' : 'Save entry'}</button>
@@ -485,9 +484,7 @@ function EntryRow({
           <input type="number" min={0} value={editHours} onChange={(ev) => onEditHours(parseInt(ev.target.value) || 0)} className="field-input text-sm" placeholder="Hours" />
           <input type="number" min={0} max={59} value={editMinutes} onChange={(ev) => onEditMinutes(parseInt(ev.target.value) || 0)} className="field-input text-sm" placeholder="Min" />
           <CustomSelect value={editCategory} onChange={onEditCategory} options={CATEGORY_OPTIONS} />
-          <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <input type="checkbox" checked={editBillable} onChange={(ev) => onEditBillable(ev.target.checked)} /> Billable
-          </label>
+          <CustomCheckbox className="self-center" checked={editBillable} onChange={(ev) => onEditBillable(ev.target.checked)} label="Billable" />
         </div>
         <input value={editDescription} onChange={(ev) => onEditDescription(ev.target.value)} placeholder="Description" className="field-input text-sm mb-2" />
         <div className="flex justify-end gap-2">

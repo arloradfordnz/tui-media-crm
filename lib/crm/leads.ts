@@ -15,6 +15,7 @@ export type ExistingClient = {
   pipeline_stage: string | null
   name: string | null
   contact_person: string | null
+  phone: string | null
   first_contact: string | null
   lead_source: string | null
   brand: string | null
@@ -32,7 +33,7 @@ export type ExistingClient = {
 export async function findClientByEmail(supabase: Db, email: string): Promise<ExistingClient | null> {
   const { data } = await supabase
     .from('clients')
-    .select('id, notes, status, pipeline_stage, name, contact_person, first_contact, lead_source, brand, client_category')
+    .select('id, notes, status, pipeline_stage, name, contact_person, phone, first_contact, lead_source, brand, client_category')
     .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c))
     .order('created_at', { ascending: true })
     .limit(1)
@@ -56,7 +57,7 @@ export async function findClientByExactName(supabase: Db, name: string): Promise
  * work he set, and above all when they FIRST got in touch, which a repeat
  * enquiry used to reset to today. Those only fill a gap.
  */
-const KEEP_IF_SET = ['name', 'contact_person', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
+const KEEP_IF_SET = ['name', 'contact_person', 'phone', 'first_contact', 'lead_source', 'brand', 'client_category'] as const
 
 export function repeatEnquiryPatch(fields: Record<string, unknown>, existing: ExistingClient, note: string) {
   const keep = KEEP_IF_SET as readonly string[]

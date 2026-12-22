@@ -9,6 +9,8 @@
 // ask_arlo as one popup, and create_proposal / create_contract refuse to run
 // until every required answer is in the brief. One popup, one draft.
 
+import { wantsMonthly } from '@/lib/application-fields'
+
 export type IntakeOption = { label: string; detail?: string }
 export type IntakeQuestion = {
   /** The brief key this answer fills. */
@@ -283,7 +285,7 @@ export function classifyEngagement(job: JobCtx | null, client: ClientCtx): Engag
   }
   // A website enquiry for monthly content has no client type until it is won,
   // only what they asked for.
-  const askedForMonthly = !client.client_category && /monthly/i.test(client.interest ?? '')
+  const askedForMonthly = !client.client_category && wantsMonthly(client.interest)
   return client.client_category === 'retainer' || client.monthly_retainer || askedForMonthly ? 'monthly_retainer' : 'video_ad_project'
 }
 

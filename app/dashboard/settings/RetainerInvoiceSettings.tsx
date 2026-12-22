@@ -4,6 +4,7 @@ import { useActionState } from 'react'
 import { saveRetainerInvoiceDay } from '@/app/actions/settings'
 import { CalendarDays } from 'lucide-react'
 import Field from '@/components/Field'
+import CustomCheckbox from '@/components/CustomCheckbox'
 
 export default function RetainerInvoiceSettings({ currentDay, reminderOff }: { currentDay: number; reminderOff: boolean }) {
   const [state, action, pending] = useActionState(saveRetainerInvoiceDay, undefined)
@@ -16,10 +17,10 @@ export default function RetainerInvoiceSettings({ currentDay, reminderOff }: { c
       <p className="text-xs mb-4" style={{ color: 'var(--text-tertiary)' }}>
         Set the day of the month when retainer invoices should be created. You&apos;ll see a reminder on the Money page when that day arrives.
       </p>
-      <form action={action} className="flex items-end gap-3">
+      <form action={action} className="flex flex-wrap items-center gap-3 sm:flex-nowrap sm:items-end">
         <Field
           label="Invoice day of month"
-          className="flex-1"
+          className="w-full sm:w-auto sm:flex-1"
           hint="Day 1–28 (use 28 to avoid month-end issues)"
         >
           <input
@@ -31,13 +32,10 @@ export default function RetainerInvoiceSettings({ currentDay, reminderOff }: { c
             className="field-input"
           />
         </Field>
-        <button type="submit" disabled={pending} className="btn-primary mb-6">
+        <button type="submit" disabled={pending} className="btn-primary sm:mb-6">
           {pending ? 'Saving…' : 'Save'}
         </button>
-        <label className="flex items-center gap-2 text-xs mb-6" style={{ color: 'var(--text-secondary)' }}>
-          <input type="checkbox" name="reminderOff" defaultChecked={reminderOff} />
-          Turn off the reminder
-        </label>
+        <CustomCheckbox className="sm:mb-9" name="reminderOff" defaultChecked={reminderOff} label="Turn off the reminder" />
       </form>
       {state?.error && <p className="text-sm mt-2" style={{ color: 'var(--danger)' }}>{state.error}</p>}
       {/* The action returns a union — one arm has `success`, the other only

@@ -18,7 +18,7 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { secretMatches } from '@/lib/secure-compare'
-import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor } from '@/lib/application-fields'
+import { CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, approxFor, wantsMonthly } from '@/lib/application-fields'
 import { parseEnquiryDate, checkDate, draftWeddingReply, longDate } from '@/lib/wedding-enquiry'
 // The "is this person already a client" rules are shared with the MCP add_lead tool.
 import { findClientByEmail, repeatEnquiryPatch } from '@/lib/crm/leads'
@@ -36,6 +36,7 @@ type Payload = {
   name?: string
   business?: string
   email?: string
+  phone?: string
   interest?: string
   sell?: string
   value?: string
@@ -64,6 +65,27 @@ function parseMoney(raw: string | undefined): number | null {
   if (suffix === 'k') return n * 1_000
   if (suffix === 'm') return n * 1_000_000
   return n
+}
+
+/**
+ * The site puts the package and phone at the top of the notes ("Package: Grow
+ * package", "Start: …", "Phone: …"), from when this route had nowhere for
+ * them. Lift them back out so they land in their own fields. Only those lines
+ * at the very start: anything lower down is the visitor's own words.
+ */
+function liftFromNotes(body: Payload): Payload {
+  const lines = (body.notes ?? '').split('\n')
+  const out = { ...body }
+  while (lines.length) {
+    const m = lines[0].match(/^(Package|Start|Phone): (.+)$/)
+    if (!m) break
+    if (m[1] === 'Package') out.interest = m[2].trim()
+    if (m[1] === 'Start') out.when ||= m[2].trim()
+    if (m[1] === 'Phone') out.phone ||= m[2].trim()
+    lines.shift()
+  }
+  out.notes = lines.join('\n').trim()
+  return out
 }
 
 /** The payload as strings. It comes from a public form, so a field can arrive
@@ -113,6 +135,7 @@ export async function POST(req: Request) {
     return fileArloRadfordEnquiry(supabase, body)
   }
 
+  body = liftFromNotes(body)
   const business = String(body.business || '').trim()
   const email = String(body.email || '').trim().toLowerCase()
   if (!business || !email) {
@@ -125,6 +148,7 @@ export async function POST(req: Request) {
   const applicationNote = [
     '── Application from tuimedia.nz ──',
     body.name && `Name: ${body.name}`,
+    body.phone && `Phone: ${body.phone}`,
     body.interest && `After: ${body.interest}`,
     body.sell && `Sells: ${body.sell}`,
     body.value && `Customer worth: ${body.value}`,
@@ -139,6 +163,7 @@ export async function POST(req: Request) {
     name: business,
     contact_person: body.name?.trim() || null,
     email,
+    phone: body.phone?.trim() || null,
     lead_source: 'Website Application',
     first_contact: new Date().toISOString(),
     pipeline_stage: 'enquiry',
@@ -148,7 +173,7 @@ export async function POST(req: Request) {
     // client actually on one, and setting it here put every enquiry, test runs
     // included, on the Retainers page and in the shoot nudges. What they asked
     // for is in `interest`; Arlo sets the type when they sign up.
-    client_category: body.interest === 'Monthly content' ? null : /event/i.test(body.interest ?? '') ? 'events' : 'one_off',
+    client_category: wantsMonthly(body.interest) ? null : /event/i.test(body.interest ?? '') ? 'events' : 'one_off',
     brand: 'tui_media',
     sells: body.sell?.trim() || null,
     interest: body.interest?.trim() || null,

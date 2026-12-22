@@ -12,7 +12,7 @@ import CustomSelect from '@/components/CustomSelect'
 import PortalPeople from './PortalPeople'
 import type { PortalPerson } from '@/app/actions/portal-people'
 import {
-  INTEREST_OPTIONS, CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, START_OPTIONS, DECISION_OPTIONS, CAPACITY_OPTIONS,
+  APPLICATION_QUESTIONS, INTEREST_OPTIONS, CUSTOMER_VALUE_OPTIONS, AD_SPEND_OPTIONS, START_OPTIONS, DECISION_OPTIONS, CAPACITY_OPTIONS,
   bandFor, withCurrent,
 } from '@/lib/application-fields'
 import DatePicker from '@/components/DatePicker'
@@ -480,14 +480,17 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
               <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Application</h3>
             </div>
             <p className="text-xs mb-4" style={{ color: 'var(--text-tertiary)' }}>
-              The same questions as the form on the site. Answers from the form land here; fill them in by hand after a call.
+              Answers from the form on the site land here. It no longer asks about customer value, ad spend, sign-off or capacity, so fill those in after a call.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="What are you after?">
+              <Field label={APPLICATION_QUESTIONS.sells}>
+                <input name="sells" defaultValue={client.sells || ''} className="field-input" />
+              </Field>
+              <Field label={APPLICATION_QUESTIONS.interest}>
                 <CustomSelect name="interest" defaultValue={client.interest || ''} placeholder="Not answered" options={withCurrent(INTEREST_OPTIONS, client.interest)} />
               </Field>
-              <Field label="What do you sell?">
-                <input name="sells" defaultValue={client.sells || ''} className="field-input" />
+              <Field label={APPLICATION_QUESTIONS.timeline}>
+                <CustomSelect name="timeline" defaultValue={client.timeline || ''} placeholder="Not answered" options={withCurrent(START_OPTIONS, client.timeline)} />
               </Field>
               <Field label="What's a customer worth to you?">
                 <CustomSelect
@@ -504,9 +507,6 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
                   placeholder="Not answered"
                   options={withCurrent(AD_SPEND_OPTIONS, client.adSpendBand)}
                 />
-              </Field>
-              <Field label="When do you want to start?">
-                <CustomSelect name="timeline" defaultValue={client.timeline || ''} placeholder="Not answered" options={withCurrent(START_OPTIONS, client.timeline)} />
               </Field>
               <Field label="Who signs this off?">
                 <CustomSelect name="decisionMaker" defaultValue={client.decisionMaker || ''} placeholder="Not answered" options={withCurrent(DECISION_OPTIONS, client.decisionMaker)} />

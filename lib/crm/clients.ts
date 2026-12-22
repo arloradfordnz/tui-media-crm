@@ -31,6 +31,10 @@ export type NewClientInput = {
   clientCategory?: string | null
   industry?: string | null
   brand?: string | null
+  /** The application answers the site's form asks for. */
+  sells?: string | null
+  interest?: string | null
+  timeline?: string | null
   notes?: string | null
   /** Stored as a JSON array in a text column. */
   tags?: string[] | null
@@ -56,6 +60,9 @@ export async function insertClient(db: Db, input: NewClientInput): Promise<{ err
     client_category: input.clientCategory || null,
     industry: input.industry || null,
     brand: normalizeBrand(input.brand ?? ''),
+    sells: input.sells || null,
+    interest: input.interest || null,
+    timeline: input.timeline || null,
     notes: input.notes || null,
     tags: input.tags ? JSON.stringify(input.tags) : null,
     monthly_retainer: input.monthlyRetainer ?? null,

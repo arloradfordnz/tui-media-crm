@@ -31,6 +31,9 @@ export async function createClient(prevState: { error?: string } | undefined, fo
   const videosPerMonthRaw = formData.get('videosPerMonth') as string
   const industry = formData.get('industry') as string
   const brand = formData.get('brand') as string
+  const sells = formData.get('sells') as string
+  const interest = formData.get('interest') as string
+  const timeline = formData.get('timeline') as string
   const sendPortal = formData.get('sendPortal') === 'on'
 
   if (!name) return { error: 'Client / business name is required.' }
@@ -49,6 +52,9 @@ export async function createClient(prevState: { error?: string } | undefined, fo
     clientCategory,
     industry,
     brand,
+    sells,
+    interest,
+    timeline,
     notes,
     tags: tagsRaw ? tagsRaw.split(',').map((t: string) => t.trim()).filter(Boolean) : null,
     monthlyRetainer: monthlyRetainerRaw ? parseFloat(monthlyRetainerRaw) : null,

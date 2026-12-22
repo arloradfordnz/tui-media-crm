@@ -229,9 +229,11 @@ replacement for them.
 
 ## Where an enquiry goes
 
-The application form on tuimedia.nz asks what they sell, what a customer is
-worth, what they will spend, who signs it off and whether they could handle more
-work. That is the information that decides whether a lead is worth a call.
+The application form on tuimedia.nz asks what the business does, which package
+they are leaning towards, when they want to start, and how to reach them. **New
+Client** asks the same questions in the same words, for leads who ring instead.
+Both read from `lib/application-fields.ts`, so if the site's form changes, change
+it there too.
 
 It now lands in two places: the email to hello@tuimedia.nz, as before, and a
 client record with the answers filled into the **Application** block on the
