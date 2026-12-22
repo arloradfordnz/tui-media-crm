@@ -128,7 +128,7 @@ the shoot date, client, value and status on a phone.
 A job record is four tabs:
 
 - **Work** — the details, and the task checklist.
-- **Deliverables** — the videos and their uploaded versions, and revision rounds.
+- **Deliverables** — the videos and their uploaded versions, and revision rounds. The bin beside a file removes just that version, from here and the client portal.
 - **Money** — the proposal, and time tracking.
 - **Activity** — the log.
 

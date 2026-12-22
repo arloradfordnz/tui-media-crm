@@ -411,6 +411,28 @@ export default function JobRecord({ job }: { job: JobData }) {
     })
   }
 
+  function handleDeleteFile(deliverableId: string, file: UploadedFile) {
+    setConfirm({
+      title: `Remove "${file.originalName}"?`,
+      body: 'It comes off this deliverable and the client portal, and the uploaded copy is deleted. The deliverable and its other versions stay. There is no undo.',
+      confirmLabel: 'Remove file',
+      destructive: true,
+      onConfirm: async () => {
+        const res = await fetch('/api/deliverables/upload', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fileId: file.id }),
+        }).catch(() => null)
+        if (!res?.ok) {
+          toast({ tone: 'error', title: `${file.originalName} wasn't removed`, detail: 'Try again in a moment.' })
+          return
+        }
+        setUploadedFiles((prev) => ({ ...prev, [deliverableId]: (prev[deliverableId] || []).filter((f) => f.id !== file.id) }))
+        toast({ tone: 'success', title: `${file.originalName} removed` })
+      },
+    })
+  }
+
   async function handleRevisionLimitChange(val: number) {
     setRevisionLimit(val)
     await fetch('/api/jobs/revision-limit', {
@@ -698,6 +720,9 @@ export default function JobRecord({ job }: { job: JobData }) {
                           <a href={`/api/deliverables/download?id=${f.id}`} className="btn-icon" title="Download">
                             <Download className="w-4 h-4" />
                           </a>
+                          <button type="button" onClick={() => handleDeleteFile(d.id, f)} className="btn-icon" style={{ color: 'var(--danger)' }} title="Remove file" aria-label={`Remove ${f.originalName}`}>
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       ))}
                     </div>
