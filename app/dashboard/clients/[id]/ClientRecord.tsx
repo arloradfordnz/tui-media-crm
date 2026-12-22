@@ -2,12 +2,12 @@
 
 import { useActionState, useState } from 'react'
 import { type ClientBacklog } from '@/lib/content-backlog'
-import { updateClient, deleteClient } from '@/app/actions/clients'
+import { updateClient, deleteClient, updateClientTest } from '@/app/actions/clients'
 import ConfirmSheet, { type ConfirmSpec } from '@/components/ConfirmSheet'
 import { useToast } from '@/components/Toast'
 import { formatNZD, formatDate, statusLabel, statusBadgeClass, timeAgo, stripJobPrefix } from '@/lib/format'
 import Link from 'next/link'
-import { ArrowLeft, Trash2, Briefcase, MessageSquare, StickyNote, UserCircle, Copy, Check, FileText, ExternalLink, Camera, Receipt, ClipboardList } from 'lucide-react'
+import { ArrowLeft, Trash2, Ban, Briefcase, MessageSquare, StickyNote, UserCircle, Copy, Check, FileText, ExternalLink, Camera, Receipt, ClipboardList } from 'lucide-react'
 import CustomSelect from '@/components/CustomSelect'
 import PortalPeople from './PortalPeople'
 import type { PortalPerson } from '@/app/actions/portal-people'
@@ -43,6 +43,8 @@ type ClientData = {
   videosPerMonth: number | null
   videosOpenEnded: boolean
   isVolunteer: boolean
+  /** Test or junk enquiry: no automated email ever goes to it. */
+  isTest: boolean
   retainerPausedFrom: string | null
   invoiceDay: number | null
   industry: string | null
@@ -197,6 +199,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
   const [tab, setTab] = useState(activeTab)
   const [state, action, pending] = useActionState(updateClient, undefined)
   const [deleting, setDeleting] = useState(false)
+  const [markingTest, setMarkingTest] = useState(false)
   const [copied, setCopied] = useState(false)
   const [confirmSpec, setConfirm] = useState<ConfirmSpec | null>(null)
   const toast = useToast()
@@ -232,6 +235,14 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
       destructive: true,
       onConfirm: () => { void reallyDelete() },
     })
+  }
+
+  async function toggleTest() {
+    setMarkingTest(true)
+    const result = await updateClientTest(client.id, !client.isTest)
+    setMarkingTest(false)
+    if (result.error) toast({ tone: 'error', title: "Couldn't update the client", detail: result.error })
+    else toast({ tone: 'success', title: client.isTest ? `${client.name} is a real client again` : `${client.name} marked as test or junk`, detail: client.isTest ? undefined : 'No automated email will go to them.' })
   }
 
   async function reallyDelete() {
@@ -288,6 +299,7 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
             email={client.email}
           />
           {clientTypeLabel(client.clientCategory, client.isVolunteer) && <span className="badge badge-accent">{clientTypeLabel(client.clientCategory, client.isVolunteer)}</span>}
+          {client.isTest && <span className="badge badge-danger">Test / junk</span>}
           <span className={`badge ${statusBadgeClass(client.status)}`}>{statusLabel(client.status)}</span>
         </div>
       </div>
@@ -660,7 +672,12 @@ export default function ClientRecord({ client, completedJobs, activeTab, backlog
       )}
 
       {/* Delete */}
-      <div className="pt-6 mt-4">
+      <div className="pt-6 mt-4 flex flex-wrap gap-3">
+        {/* A website enquiry that was a test run or spam. Keeps every automated
+            email (follow-ups, shoot nudges) away from it. */}
+        <button onClick={toggleTest} disabled={markingTest} className="btn-secondary">
+          <Ban className="w-4 h-4" /> {client.isTest ? 'Not a test, a real client' : 'Mark as test or junk'}
+        </button>
         <button onClick={handleDelete} disabled={deleting} className="btn-danger">
           <Trash2 className="w-4 h-4" /> {deleting ? 'Deleting...' : 'Delete Client'}
         </button>

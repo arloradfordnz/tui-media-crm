@@ -187,6 +187,19 @@ export async function updateClientVolunteer(clientId: string, volunteer: boolean
   return { ok: true }
 }
 
+/**
+ * Test or junk: nothing automated (follow-ups, shoot nudges) ever emails this
+ * client. For website enquiries that were test runs or spam.
+ */
+export async function updateClientTest(clientId: string, isTest: boolean) {
+  const supabase = await createServerSupabaseClient()
+  const { error } = await supabase.from('clients').update({ is_test: isTest }).eq('id', clientId)
+  if (error) return { error: error.message }
+  revalidatePath('/dashboard/clients')
+  revalidatePath(`/dashboard/clients/${clientId}`)
+  return { ok: true }
+}
+
 export async function deleteClient(clientId: string): Promise<{ error?: string } | never> {
   // Everything below runs with the service role, so the caller is checked here
   // rather than left to RLS. It also means a session token that is a little
