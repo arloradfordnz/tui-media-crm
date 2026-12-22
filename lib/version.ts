@@ -233,4 +233,7 @@
 // 3.68.0 — New Client asks the same questions as the form on tuimedia.nz, in the same words and order (what the business does, which package, when to start, contact details, anything else), with the CRM's own fields underneath. Client Type starts blank rather than Commercial. A website enquiry now saves the package they picked and their phone number in their own fields instead of only in the notes. Every checkbox is the CRM's own (components/CustomCheckbox.tsx), and Retainer Invoicing in Settings no longer squashes on a phone.
 // 3.70.0 — The Tuesday and Friday Instagram posts are off the calendar (the reminder in Your week stays). Tui can now do nearly everything the dashboard can: change settings, hide or bring back any kind of Your week row, shoot locations and their distances, shot lists, delivered files and client photos, extra portal logins, revisions, all the job fields, leads, and run the mail, calendar and Xero total syncs. Anything that emails a client still waits for a tap on Send.
 // 3.70.1 — Tui knows the Instagram reminders are switched off, in Your week as well as on the calendar.
-export const APP_VERSION = '3.70.1'
+// 3.71.0 — Claude can upload a video from Arlo's Mac to a deliverable, up to 5 GB, as a draft with a page to watch it on. Not Sent is now a real draft: the client can't see it until it is sent.
+// 3.72.0 — Claude can send an uploaded video to the client: it goes in their portal and they are emailed once. A delivery email that fails is now reported as failed.
+// 3.72.1 — The email after a client approves a video no longer says the final files are still to come: what they approved is the final file.
+export const APP_VERSION = '3.72.1'

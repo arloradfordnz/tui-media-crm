@@ -439,12 +439,9 @@ const TEMPLATES: Record<string, { subject: string; body: string }> = {
     subject: 'Got your revisions for {{jobName}}',
     body: "Thanks, I've got your revision request{{from}} (round {{round}}) for {{jobName}}.\n\nI'll get onto the changes and send an updated version through.",
   },
+  // What they approved is the finished file, whatever its label, so this never
+  // promises more to come.
   approval: {
-    subject: '{{jobName}} approved',
-    body: "Awesome, thanks{{thanks}} for approving {{jobName}}. Glad you're happy with it.\n\nI'll get your final files sorted and send them through shortly.",
-  },
-  // The approved file was the Final Delivery, so there is nothing more to send.
-  approval_final: {
     subject: '{{jobName}} approved',
     body: "Awesome, thanks{{thanks}} for approving {{jobName}}. Glad you're happy with it.\n\nYour files stay in the portal if you need to download them again.",
   },
@@ -536,8 +533,8 @@ export async function sendPortalDeliveryEmail(to: string, clientName: string, jo
   })
 }
 
-export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null, finalDelivery = false, by?: string | null) {
-  const tpl = getTemplate(finalDelivery ? 'approval_final' : 'approval')
+export async function sendApprovalConfirmationEmail(to: string, clientName: string, jobName: string, clientId?: string, jobId?: string, brand?: string | null, by?: string | null) {
+  const tpl = getTemplate('approval')
   const vars = { clientName, jobName, thanks: by ? ` ${firstName(by)}` : '' }
   const subject = replacePlaceholders(tpl.subject, vars)
   const bodyText = replacePlaceholdersHtml(tpl.body, vars)

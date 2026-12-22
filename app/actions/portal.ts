@@ -131,10 +131,7 @@ async function finishApproval(
   await admin.from('notifications').insert({ title: 'Delivery Approved', message: how === 'download' ? `${who} downloaded a cut for "${job.name}", so it was approved automatically` : `${who} approved a cut for "${job.name}"`, type: 'approved', job_id: jobId, client_id: job.client_id })
   if (!adminViewing) {
     await Promise.all([
-      // A Final Delivery is the finished file, already in their hands: the
-      // usual "I'll get your final files sorted" would promise something
-      // that has already happened.
-      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId, null, file.version_label === 'final_delivery', by) : Promise.resolve(),
+      clientRel.email ? sendApprovalConfirmationEmail(clientRel.email, clientRel.name, job.name, job.client_id, jobId, null, by) : Promise.resolve(),
       sendAdminDeliveryApprovedEmail(withClient(by, clientRel.name), job.name, fileName, jobId, job.client_id, by),
     ])
   }
