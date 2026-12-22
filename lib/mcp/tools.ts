@@ -9,6 +9,7 @@ import { syncCalendarNow } from '@/lib/crm/calendar'
 import { sendPortalLogin, sendProposalToClient, sendDocumentToClient } from '@/lib/send-to-client'
 import { finishCall, startCall, type ToolKind } from '@/lib/mcp/log'
 import * as reads from '@/lib/mcp/reads'
+import { registerAssistantTools } from '@/lib/mcp/assistant-tools'
 
 // The MCP tools. Every write calls the same lib/crm/* function the dashboard's
 // buttons call, so side effects (shoot events, template tasks, activity log,
@@ -108,37 +109,51 @@ const DEFS: Def[] = [
     input: { document_id: id('document') }, run: async (a, c) => { const r = await sendDocumentToClient(c.admin, a.document_id as string); return r.ok ? { sent: true, to: r.email } : { error: r.error } } },
 ]
 
-export function registerTools(server: McpServer, ctx: ToolContext) {
-  for (const d of DEFS) {
-    server.registerTool(d.name, {
-      title: d.title,
-      description: d.description,
-      inputSchema: d.input,
-      annotations: {
-        readOnlyHint: d.kind === 'read',
-        destructiveHint: d.name === 'delete_event',
-        idempotentHint: d.kind === 'read',
-        openWorldHint: d.kind === 'client',
-      },
-    }, async (args: Record<string, unknown>) => {
-      const t0 = Date.now()
-      let logId: string | null = null
-      try {
-        logId = (await startCall(ctx.admin, { tool: d.name, kind: d.kind, userId: ctx.userId, clientId: ctx.clientId, input: args })).id
-      } catch (e) {
-        return { isError: true, content: [{ type: 'text' as const, text: e instanceof Error ? e.message : 'Audit log unavailable.' }] }
-      }
-      let out: unknown
-      try {
-        out = await d.run(args as never, ctx)
-      } catch (e) {
-        out = { error: e instanceof Error ? e.message : 'The tool failed.' }
-      }
-      const failed = !!out && typeof out === 'object' && 'error' in out && !!(out as { error?: unknown }).error
-      await finishCall(ctx.admin, logId, { ok: !failed, result: out, ms: Date.now() - t0 })
-      return { isError: failed, content: [{ type: 'text' as const, text: JSON.stringify(out) }] }
-    })
-  }
+export type Registration = {
+  name: string
+  kind: ToolKind
+  title: string
+  description: string
+  inputSchema: z.ZodRawShape | z.ZodType
+  annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
+  run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>
 }
 
-export const TOOL_NAMES = DEFS.map((d) => d.name)
+/** Register one tool with the audit-log wrapper every tool goes through. */
+export function registerLogged(server: McpServer, ctx: ToolContext, d: Registration) {
+  server.registerTool(d.name, {
+    title: d.title,
+    description: d.description,
+    inputSchema: d.inputSchema as never,
+    annotations: d.annotations,
+  }, (async (args: Record<string, unknown>) => {
+    const t0 = Date.now()
+    let logId: string | null = null
+    try {
+      logId = (await startCall(ctx.admin, { tool: d.name, kind: d.kind, userId: ctx.userId, clientId: ctx.clientId, input: args })).id
+    } catch (e) {
+      return { isError: true, content: [{ type: 'text' as const, text: e instanceof Error ? e.message : 'Audit log unavailable.' }] }
+    }
+    let out: unknown
+    try {
+      out = await d.run(args, ctx)
+    } catch (e) {
+      out = { error: e instanceof Error ? e.message : 'The tool failed.' }
+    }
+    const failed = !!out && typeof out === 'object' && 'error' in out && !!(out as { error?: unknown }).error
+    await finishCall(ctx.admin, logId, { ok: !failed, result: out, ms: Date.now() - t0 })
+    return { isError: failed, content: [{ type: 'text' as const, text: JSON.stringify(out) }] }
+  }) as never)
+}
+
+export function registerTools(server: McpServer, ctx: ToolContext) {
+  for (const d of DEFS) {
+    registerLogged(server, ctx, {
+      name: d.name, kind: d.kind, title: d.title, description: d.description, inputSchema: d.input,
+      annotations: { readOnlyHint: d.kind === 'read', destructiveHint: d.name === 'delete_event', idempotentHint: d.kind === 'read', openWorldHint: d.kind === 'client' },
+      run: (args, c) => d.run(args as never, c),
+    })
+  }
+  registerAssistantTools(server, ctx)
+}
+

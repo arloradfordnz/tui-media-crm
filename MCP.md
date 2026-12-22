@@ -27,3 +27,10 @@ Event writes push to the chosen Google calendar immediately
 Every tool call is a row in `mcp_tool_calls` (time, tool, kind, input, result,
 status, duration). The row is written before the tool runs; a write is refused if
 it can't be recorded.
+
+## Wider CRM tools (lib/mcp/assistant-tools.ts)
+
+Reuses the Tui assistant's executor for todos, documents, proposals, contracts, deliverables, subscriptions,
+Xero invoices (list/create draft/approve) and `crm_read`/`crm_write`. It is an allow-list: no deletes
+(`crm_write` delete is refused), no void/payment removal, no repeating-invoice creation. Emailing an invoice is
+`send_xero_invoice_sends_to_client`, two-step: first call returns a preview, second call with `confirmed: true` sends.
