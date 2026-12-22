@@ -4,13 +4,13 @@ import { APP_URL } from '@/lib/app-config'
 import { signedExactUpload, storedObject } from '@/lib/r2'
 import { isVideoMime, markThumbReady } from '@/lib/thumbs'
 import { posterFor } from '@/lib/tui/server-frames'
-import { deliveryStorageKey } from './files'
+import { deliveryStorageKey, setDeliveryStatus } from './files'
 
 // A video put on a deliverable from outside the browser (the MCP connector's
 // create_delivery_upload and finish_delivery_upload). Same storage, key and
 // row as the job page's upload (app/api/deliverables/upload), with two
 // differences: the row is only written once the file is really there, and it is
-// written as a draft. Nothing here emails, logs a delivery or notifies.
+// written as a draft. Only sendDelivery, at the end, contacts the client.
 
 type Db = SupabaseClient
 
@@ -105,5 +105,31 @@ export async function finishDeliveryUpload(db: Db, p: { deliverableId: string; s
     thumbnail,
     ...(thumbnail ? {} : { warning: 'No thumbnail could be made, so check the video plays. Calling this again retries it.' }),
     review_url: reviewUrl(id),
+  }
+}
+
+/** Put a draft in the client's portal and email them, once however often it is called. */
+export async function sendDelivery(db: Db, fileId: string) {
+  // Claimed in one update, so of two calls at the same moment only one emails.
+  const { data: claimed, error } = await db.from('delivery_files')
+    .update({ delivery_status: 'sent', created_at: new Date().toISOString() })
+    .eq('id', fileId).eq('delivery_status', 'not_sent').select('id')
+  if (error) return { error: error.message }
+  if (!claimed.length) {
+    const { data: file, error: readError } = await db.from('delivery_files').select('delivery_status').eq('id', fileId).maybeSingle()
+    if (readError) return { error: readError.message }
+    if (!file) return { error: 'No video with that id. Use the file_id finish_delivery_upload returned.' }
+    if (file.delivery_status === 'uploading') return { error: 'That file is still uploading.' }
+    return { sent: true, already_sent: true, status: file.delivery_status as string, emailed: null }
+  }
+
+  const res = await setDeliveryStatus(db, fileId, 'sent')
+  if (res.error) return { error: `The video is in the client's portal, but emailing them failed: ${res.error}` }
+  return {
+    sent: true,
+    already_sent: false,
+    status: 'sent',
+    emailed: res.emailed ?? null,
+    ...(res.emailed ? {} : { warning: res.emailFailed ? 'It is in their portal, but the email to the client failed. Tell the owner.' : 'It is in their portal, but there is no email address on file, so nobody was emailed.' }),
   }
 }

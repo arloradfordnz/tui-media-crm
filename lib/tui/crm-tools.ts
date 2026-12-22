@@ -229,6 +229,7 @@ export async function runCrmTool(
 
     case 'send_delivery_file': {
       const res = await setDeliveryStatus(db, s('file_id'), 'sent')
+      if (res.emailFailed) return fail('The file is in their portal now, but the email to the client failed.')
       return res.error ? fail(res.error) : ok({ emailed: res.emailed ?? 'nobody, there is no email on file' })
     }
 

@@ -44,5 +44,5 @@ Xero invoices (list/create draft/approve) and `crm_read`/`crm_write`. It is an a
    thumbnail with ffmpeg. The row id is derived from the storage path, so repeating it cannot make a second file.
 
 `not_sent` is a draft: `lib/delivery-visibility.ts` keeps it out of the portal, share links, reminders and retainer
-counts. The owner watches it at `/dashboard/deliveries/<file id>`. Neither tool contacts the client, and there is no
-connector tool that sends a video. The upload link is replaced with `[not logged]` in the audit log.
+counts. The owner watches it at `/dashboard/deliveries/<file id>`. Neither tool contacts the client.
+`delivery_sends_to_client` does: it puts the draft in the portal and emails the client, once however often it is called. The upload link is replaced with `[not logged]` in the audit log.

@@ -129,7 +129,7 @@ A job record is four tabs:
 
 - **Work** — the details, and the task checklist.
 - **Deliverables** — the videos and their uploaded versions, and revision rounds. The X beside a file removes just that version, from here and the client portal.
-  A file marked Not Sent is a draft: the client can't see it, and it counts for nothing until it is set to Sent, which emails them. Claude uploads videos this way, with a link to a review page that plays the draft.
+  A file marked Not Sent is a draft: the client can't see it, and it counts for nothing until it is set to Sent, which emails them. Claude uploads videos this way, with a link to a review page that plays the draft, then sends them to the client unless told to hold them.
 - **Money** — the proposal, and time tracking.
 - **Activity** — the log.
 

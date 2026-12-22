@@ -520,7 +520,7 @@ export async function sendPortalDeliveryEmail(to: string, clientName: string, jo
   const subject = replacePlaceholders(tpl.subject, { ...vars, jobName: named ? `${named} (${jobName})` : jobName })
   const bodyText = replacePlaceholdersHtml(tpl.body, { ...vars, jobName: named ? `${named} for ${jobName}` : jobName })
 
-  await send({
+  return send({
     to,
     subject,
     brand,

@@ -36,7 +36,7 @@ export async function deleteClientPhoto(db: Db, photoId: string, clientId?: stri
 }
 
 /** Set a file's delivery status. 'sent' also emails the client and logs it. */
-export async function setDeliveryStatus(db: Db, fileId: string, status: string): Promise<{ error?: string; badRequest?: boolean; emailed?: string | null }> {
+export async function setDeliveryStatus(db: Db, fileId: string, status: string): Promise<{ error?: string; badRequest?: boolean; emailed?: string | null; emailFailed?: boolean }> {
   // Anything else would be written straight to the row and break every
   // status badge and the portal's approve button, which only know these four.
   if (!(DELIVERY_STATUSES as readonly string[]).includes(status)) return { error: `Unknown delivery status "${status}".`, badRequest: true }
@@ -71,12 +71,13 @@ export async function setDeliveryStatus(db: Db, fileId: string, status: string):
   if (!deliverable || !job) return { emailed: null }
   const client = job.clients
   const to = client?.email && client.portal_token ? client.email : null
+  let emailFailed = false
   if (client && to) {
-    await sendPortalDeliveryEmail(to, client.name, job.name, `${APP_URL}/portal/client/${client.portal_token}`, job.client_id, deliverable.job_id, undefined, deliverable.title)
+    emailFailed = !await sendPortalDeliveryEmail(to, client.name, job.name, `${APP_URL}/portal/client/${client.portal_token}`, job.client_id, deliverable.job_id, undefined, deliverable.title)
   }
   await Promise.all([
     db.from('activities').insert({ action: 'delivery_sent', details: `Delivery sent to client for "${job.name}"`, job_id: deliverable.job_id, client_id: job.client_id }),
-    db.from('notifications').insert({ title: 'Delivery Sent', message: `${to ? 'Delivery email sent' : 'Delivery shared'} to client for "${job.name}"`, type: 'delivery_sent', job_id: deliverable.job_id, client_id: job.client_id }),
+    db.from('notifications').insert({ title: 'Delivery Sent', message: emailFailed ? `Delivery is in the portal for "${job.name}", but the email to the client failed` : `${to ? 'Delivery email sent' : 'Delivery shared'} to client for "${job.name}"`, type: 'delivery_sent', job_id: deliverable.job_id, client_id: job.client_id }),
   ])
-  return { emailed: to }
+  return emailFailed ? { emailed: null, emailFailed } : { emailed: to }
 }
