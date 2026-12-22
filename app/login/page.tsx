@@ -14,6 +14,11 @@ const REASONS: Record<string, string> = {
   stale: 'Your session was signed in before your permissions were updated, so it could no longer read the CRM. Signing in again fixes it. Nothing has been lost.',
 }
 
+function NextField() {
+  const next = useSearchParams().get('next')
+  return next ? <input type="hidden" name="next" value={next} /> : null
+}
+
 function LoginNotice() {
   const reason = useSearchParams().get('reason')
   const message = reason ? REASONS[reason] : null
@@ -52,6 +57,7 @@ export default function LoginPage() {
 
         {/* Form */}
         <form action={action} className="space-y-5">
+          <Suspense fallback={null}><NextField /></Suspense>
           <Field label="Email">
             <input
               id="email"
