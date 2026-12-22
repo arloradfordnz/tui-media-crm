@@ -1,3 +1,4 @@
+import { isClientVisible } from '@/lib/delivery-visibility'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { sendDeliveryReminderEmail, sendProposalFollowUpEmail, sendContractFollowUpEmail, sendShootPlanningReminderEmail } from '@/lib/email'
@@ -174,7 +175,7 @@ export async function GET(req: NextRequest) {
     ? await Promise.all([
         supabase
           .from('deliverables')
-          .select('id, job_id, delivery_files(id, version_label, created_at)')
+          .select('id, job_id, delivery_files(id, version_label, created_at, delivery_status)')
           .in('job_id', videoJobIds)
           .is('delivery_files.archived_at', null),
         supabase
@@ -193,8 +194,9 @@ export async function GET(req: NextRequest) {
   // that upload. Anything older on the same deliverable is superseded.
   const newestAt = new Map<string, string>()
   const latestIds = new Set<string>()
-  for (const d of (deliverablesRes?.data ?? []) as unknown as { id: string; delivery_files: { id: string; version_label: string | null; created_at: string }[] | null }[]) {
-    const files = d.delivery_files ?? []
+  for (const d of (deliverablesRes?.data ?? []) as unknown as { id: string; delivery_files: { id: string; version_label: string | null; created_at: string; delivery_status: string | null }[] | null }[]) {
+    // A draft the client can't see doesn't supersede the cut they can.
+    const files = (d.delivery_files ?? []).filter((f) => isClientVisible(f.delivery_status))
     if (!files.length) continue
     const newest = files.reduce((a, b) => (b.created_at > a.created_at ? b : a))
     newestAt.set(d.id, newest.created_at)

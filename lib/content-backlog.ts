@@ -19,6 +19,8 @@
 // typical monthly volume so a missing July still reads as "3 videos owed"
 // rather than silently scoring zero.
 
+import { isClientVisible } from '@/lib/delivery-visibility'
+
 export type MonthStatus = {
   month: string          // '2026-07'
   label: string          // 'July 2026'
@@ -123,9 +125,11 @@ export function parseJobMonth(name: string, createdAt: string | null): { year: n
   return { year: best, monthIdx: monthIdx }
 }
 
-type RawDeliverable = { id: string; delivery_files: { id: string; created_at: string; version_label?: string | null }[] | null }
-const cutsOf = (d: RawDeliverable) => (d.delivery_files ?? []).filter((f) => f.version_label !== 'raw_files')
-const isRawOnly = (d: RawDeliverable) => (d.delivery_files ?? []).length > 0 && cutsOf(d).length === 0
+type RawDeliverable = { id: string; delivery_files: { id: string; created_at: string; version_label?: string | null; delivery_status?: string | null }[] | null }
+// A draft is not delivered, so it counts for nothing here until it is sent.
+const deliveredOf = (d: RawDeliverable) => (d.delivery_files ?? []).filter((f) => isClientVisible(f.delivery_status))
+const cutsOf = (d: RawDeliverable) => deliveredOf(d).filter((f) => f.version_label !== 'raw_files')
+const isRawOnly = (d: RawDeliverable) => deliveredOf(d).length > 0 && cutsOf(d).length === 0
 type RawJob = {
   id: string
   name: string
@@ -183,7 +187,7 @@ export async function getContentBacklog(
   const CLIENT_COLS = 'id, name, monthly_retainer, shoots_per_month, videos_per_month, retainer_paused_from, videos_open_ended, is_volunteer'
   // Done and cancelled jobs are included on purpose: a finished month still
   // shipped its videos, and dropping it would invent a hole in the history.
-  const JOB_EMBED = 'jobs(id, name, status, created_at, client_id, deliverables(id, delivery_files(id, created_at, version_label)))'
+  const JOB_EMBED = 'jobs(id, name, status, created_at, client_id, deliverables(id, delivery_files(id, created_at, version_label, delivery_status)))'
   // Shoots, bucketed below by the NZ calendar month they happened in.
   // Deliberately keyed off the event's own client_id rather than its job: a
   // retainer month job holds one shoot_date, so a month with two shoots in it

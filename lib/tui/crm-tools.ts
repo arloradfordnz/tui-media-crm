@@ -64,7 +64,7 @@ export const CRM_TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'set_delivery_status',
-    description: 'Mark a delivered file not_sent, viewed or approved. This only changes its status: the file stays in the client portal whatever it says, and only delete_delivery_file takes it out. Sends nothing. To send it to the client use send_delivery_file.',
+    description: 'Mark a delivered file not_sent, viewed or approved. not_sent makes it a draft, hidden from the client portal; viewed and approved keep it (or put it) in the portal. Sends nothing. To send it to the client use send_delivery_file.',
     input_schema: obj({ file_id: str(), status: { type: 'string', enum: ['not_sent', 'viewed', 'approved'] } }, ['file_id', 'status']),
   },
   {

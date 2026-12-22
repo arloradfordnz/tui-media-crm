@@ -1,3 +1,4 @@
+import { isClientVisible } from '@/lib/delivery-visibility'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrl, signedDownloadUrlAttachment } from '@/lib/r2'
 import { isPhotoMime, isVideoMime, signedThumbUrl, thumbRouteUrl } from '@/lib/thumbs'
@@ -176,7 +177,7 @@ export async function loadPortalData(client: PortalClient) {
           requestedBy: r.requested_by ?? null,
         })),
         deliveryFiles: await Promise.all((d.delivery_files ?? [])
-          .filter((f) => f.delivery_status !== 'uploading')
+          .filter((f) => isClientVisible(f.delivery_status))
           .map(async (f) => ({
             id: f.id,
             originalName: f.original_name,

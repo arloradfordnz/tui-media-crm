@@ -1,3 +1,4 @@
+import { isClientVisible } from '@/lib/delivery-visibility'
 import { NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { signedDownloadUrlAttachment } from '@/lib/r2'
@@ -80,11 +81,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
 
   const { data: file } = await admin
     .from('delivery_files')
-    .select('file_name, file_url, original_name, archived_at, deliverable_id')
+    .select('file_name, file_url, original_name, archived_at, deliverable_id, delivery_status')
     .eq('share_token', token)
     .single()
 
-  if (!file) return gone('This link isn’t valid.')
+  if (!file || !isClientVisible(file.delivery_status)) return gone('This link isn’t valid.')
   if (req.nextUrl.searchParams.get('set') === '1' && file.deliverable_id) return setPage(admin, file.deliverable_id)
   if (file.archived_at) return gone('This video has been archived.', 410)
 

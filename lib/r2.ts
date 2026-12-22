@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'crypto'
 import { S3Client } from '@aws-sdk/client-s3'
-import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { PutObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 const endpoint = process.env.R2_ENDPOINT
@@ -31,6 +31,38 @@ export async function signedUploadUrl(key: string, contentType: string, expiresI
     new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType }),
     { expiresIn: expiresInSeconds }
   )
+}
+
+// Metadata name (x-amz-meta-...) recording the size an upload was issued for.
+const EXPECTED_SIZE = 'expected-size'
+
+// A PUT link for exactly one file: R2 refuses it unless the length, type and
+// expected-size header match what was signed. Returns the headers the uploader
+// must send. The size is also kept on the object, so whoever finishes the
+// upload can check it without having to be told.
+export async function signedExactUpload(key: string, contentType: string, size: number, expiresInSeconds: number) {
+  const url = await getSignedUrl(
+    r2,
+    new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, ContentType: contentType, ContentLength: size, Metadata: { [EXPECTED_SIZE]: String(size) } }),
+    {
+      expiresIn: expiresInSeconds,
+      signableHeaders: new Set(['host', 'content-type', 'content-length', `x-amz-meta-${EXPECTED_SIZE}`]),
+      unhoistableHeaders: new Set([`x-amz-meta-${EXPECTED_SIZE}`]),
+    },
+  )
+  return { url, headers: { 'Content-Type': contentType, 'Content-Length': String(size), [`x-amz-meta-${EXPECTED_SIZE}`]: String(size) } }
+}
+
+/** What is stored at a key, or null when nothing is. Other failures throw. */
+export async function storedObject(key: string): Promise<{ size: number; contentType: string; expectedSize: number | null } | null> {
+  try {
+    const h = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: key }))
+    const expected = h.Metadata?.[EXPECTED_SIZE]
+    return { size: h.ContentLength ?? 0, contentType: h.ContentType ?? '', expectedSize: expected ? Number(expected) : null }
+  } catch (e) {
+    if ((e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null
+    throw e
+  }
 }
 
 // Download links are signed here rather than through the SDK's presigner.

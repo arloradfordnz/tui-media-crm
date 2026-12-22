@@ -34,3 +34,15 @@ Reuses the Tui assistant's executor for todos, documents, proposals, contracts, 
 Xero invoices (list/create draft/approve) and `crm_read`/`crm_write`. It is an allow-list: no deletes
 (`crm_write` delete is refused), no void/payment removal, no repeating-invoice creation. Emailing an invoice is
 `send_xero_invoice_sends_to_client`, two-step: first call returns a preview, second call with `confirmed: true` sends.
+
+## Video uploads (lib/crm/delivery-upload.ts)
+
+1. `create_delivery_upload` checks the deliverable and the file, and returns a one-hour R2 link for that one file. R2
+   refuses a different size or type. Up to 5 GB in a single PUT, straight to R2, never through this app.
+2. PUT the file with every header in `upload_headers`.
+3. `finish_delivery_upload` checks the object and its size, writes the `delivery_files` row as `not_sent`, and makes the
+   thumbnail with ffmpeg. The row id is derived from the storage path, so repeating it cannot make a second file.
+
+`not_sent` is a draft: `lib/delivery-visibility.ts` keeps it out of the portal, share links, reminders and retainer
+counts. The owner watches it at `/dashboard/deliveries/<file id>`. Neither tool contacts the client, and there is no
+connector tool that sends a video. The upload link is replaced with `[not logged]` in the audit log.

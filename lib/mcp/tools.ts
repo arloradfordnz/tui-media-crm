@@ -5,6 +5,8 @@ import { createEvent, updateEvent, deleteEvent, EVENT_TYPES } from '@/lib/crm/ev
 import { createJob, updateJob, JOB_STATUSES, type Later } from '@/lib/crm/jobs'
 import { updateClient, CLIENT_STATUSES, CLIENT_CATEGORIES, PIPELINE_STAGES } from '@/lib/crm/clients'
 import { addLead } from '@/lib/crm/leads'
+import { createDeliveryUpload, finishDeliveryUpload, MAX_UPLOAD_BYTES } from '@/lib/crm/delivery-upload'
+import { VERSION_LABELS } from '@/lib/tui/portal-upload'
 import { syncCalendarNow } from '@/lib/crm/calendar'
 import { sendPortalLogin, sendProposalToClient, sendDocumentToClient } from '@/lib/send-to-client'
 import { finishCall, startCall, type ToolKind } from '@/lib/mcp/log'
@@ -32,6 +34,8 @@ type Def = {
   input: z.ZodRawShape
   /** Returns data, or { error } on failure. */
   run: (a: Record<string, never> & Record<string, unknown>, c: ToolContext) => Promise<unknown>
+  /** Result fields that grant access on their own, kept out of the audit log. */
+  secretFields?: string[]
 }
 
 const calendarNote = (cal: Awaited<ReturnType<typeof syncCalendarNow>>) => ({ calendar_sync: cal })
@@ -98,6 +102,15 @@ const DEFS: Def[] = [
     input: { name: z.string().min(1).max(200).describe('Business name, or the person if no business.'), contact_person: z.string().max(200).optional(), email: z.string().email().optional(), phone: z.string().max(50).optional(), location: z.string().max(300).optional(), lead_source: z.string().max(100).optional().describe('Default "Claude".'), client_category: z.enum(CLIENT_CATEGORIES).optional(), industry: z.string().max(100).optional(), notes: z.string().max(10000).optional() },
     run: (a, c) => addLead(c.admin, { name: a.name as string, contactPerson: a.contact_person as string, email: a.email as string, phone: a.phone as string, location: a.location as string, leadSource: a.lead_source as string, clientCategory: a.client_category as string, industry: a.industry as string, notes: a.notes as string }) },
 
+  // ── Video drafts ───────────────────────────────────────────────────────────
+  { name: 'create_delivery_upload', kind: 'write', title: 'Start a video upload', description: 'Step 1 of 2 for putting a video on a job\'s deliverable. Returns a private link, valid for one hour, that accepts this one file and nothing else, plus its storage_path. Upload with an HTTP PUT straight to upload_url, sending every header in upload_headers, e.g. curl --fail -T "video.mp4" -H "Content-Type: video/mp4" -H "x-amz-meta-expected-size: 123" "<upload_url>" (curl sets Content-Length itself). Then call finish_delivery_upload. Nothing shows in the CRM until then. Never contacts the client. Treat upload_url as a secret.',
+    input: { deliverable_id: id('deliverable'), file_name: z.string().min(1).max(200).describe('With its extension, e.g. "Brand Story v2.mp4".'), size: z.number().int().min(1).max(MAX_UPLOAD_BYTES).describe('Exact file size in bytes.'), mime_type: z.string().max(100).describe('e.g. video/mp4 or video/quicktime.') },
+    secretFields: ['upload_url'],
+    run: (a, c) => createDeliveryUpload(c.admin, { deliverableId: a.deliverable_id as string, fileName: a.file_name as string, size: a.size as number, mimeType: a.mime_type as string }) },
+  { name: 'finish_delivery_upload', kind: 'write', title: 'Finish a video upload as a draft', description: 'Step 2 of 2, after the PUT succeeds. Checks the file is in storage at the right size, makes its thumbnail, and saves it on the deliverable as a DRAFT (Not Sent): the client cannot see it and is not told. Returns review_url for the owner to watch it. Safe to repeat: the same storage_path never makes a second file. Sending it to the client is a separate step the owner takes in the CRM.',
+    input: { deliverable_id: id('deliverable'), storage_path: z.string().min(1).max(500).describe('From create_delivery_upload.'), original_name: z.string().min(1).max(200).describe('The file name the client will see.'), version_label: z.enum(VERSION_LABELS), note: z.string().max(2000).optional().describe('Shown to the client with the video once it is sent. Only what the owner asked to say.') },
+    run: (a, c) => finishDeliveryUpload(c.admin, { deliverableId: a.deliverable_id as string, storagePath: a.storage_path as string, originalName: a.original_name as string, versionLabel: a.version_label as string, note: a.note as string | undefined }) },
+
   // ── Sends to a client ──────────────────────────────────────────────────────
   { name: 'portal_invite_sends_to_client', kind: 'client', title: 'Portal invite (sends to client)', description: 'SENDS TO CLIENT: creates the client\'s portal login if needed and EMAILS them a link to set a password, to the address on their record. Only call when the owner has explicitly asked to invite this client.',
     input: { client_id: id('client') }, run: async (a, c) => { const r = await sendPortalLogin(c.admin, a.client_id as string, 'setup'); return r.ok ? { sent: true, to: r.email } : { error: r.error } } },
@@ -117,6 +130,12 @@ export type Registration = {
   inputSchema: z.ZodRawShape | z.ZodType
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>
+  secretFields?: string[]
+}
+
+function withoutSecrets(out: unknown, fields: string[] | undefined) {
+  if (!fields?.length || !out || typeof out !== 'object') return out
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, fields.includes(k) ? '[not logged]' : v]))
 }
 
 /** Register one tool with the audit-log wrapper every tool goes through. */
@@ -141,7 +160,7 @@ export function registerLogged(server: McpServer, ctx: ToolContext, d: Registrat
       out = { error: e instanceof Error ? e.message : 'The tool failed.' }
     }
     const failed = !!out && typeof out === 'object' && 'error' in out && !!(out as { error?: unknown }).error
-    await finishCall(ctx.admin, logId, { ok: !failed, result: out, ms: Date.now() - t0 })
+    await finishCall(ctx.admin, logId, { ok: !failed, result: withoutSecrets(out, d.secretFields), ms: Date.now() - t0 })
     return { isError: failed, content: [{ type: 'text' as const, text: JSON.stringify(out) }] }
   }) as never)
 }
@@ -152,6 +171,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       name: d.name, kind: d.kind, title: d.title, description: d.description, inputSchema: d.input,
       annotations: { readOnlyHint: d.kind === 'read', destructiveHint: d.name === 'delete_event', idempotentHint: d.kind === 'read', openWorldHint: d.kind === 'client' },
       run: (args, c) => d.run(args as never, c),
+      secretFields: d.secretFields,
     })
   }
   registerAssistantTools(server, ctx)

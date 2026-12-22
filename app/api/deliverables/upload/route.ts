@@ -4,12 +4,12 @@ import { signedUploadUrl } from '@/lib/r2'
 import { sendPortalDeliveryEmail } from '@/lib/email'
 import { NextRequest, after } from 'next/server'
 import { isPhotoMime, makeThumb, markThumbReady } from '@/lib/thumbs'
-import { deleteDeliveryFile } from '@/lib/crm/files'
+import { deleteDeliveryFile, deliveryStorageKey } from '@/lib/crm/files'
 import { APP_URL } from '@/lib/app-config'
 
 // Step 1: client requests a presigned PUT URL and creates a pending DB row.
 // Step 2: client PUTs the file directly to R2 (bypasses this server — no size limit).
-// Step 3: client calls PATCH to flip the row from 'uploading' to 'not_sent'.
+// Step 3: client calls PATCH to flip the row from 'uploading' to 'sent'.
 export async function POST(request: NextRequest) {
   if (!(await getAuthUser())) return unauthorizedResponse()
   const supabase = await createServerSupabaseClient()
@@ -20,9 +20,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'deliverableId, fileName and mimeType are required.' }, { status: 400 })
   }
 
-  const timestamp = Date.now()
-  const safeName = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')
-  const storageKey = `${deliverableId}/${timestamp}_${safeName}`
+  const storageKey = deliveryStorageKey(deliverableId, String(fileName))
 
   let uploadUrl: string
   try {

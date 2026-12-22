@@ -110,6 +110,13 @@ export async function serverPreview(storageKey: string, kind: 'image' | 'video',
   return { width: info.width, height: info.height, duration: info.duration, frames, posterMade }
 }
 
+/** Makes a stored video's poster on its own, for uploads no browser handled. */
+export async function posterFor(storageKey: string): Promise<boolean> {
+  const url = presignGet(storageKey, 15 * 60)
+  const { duration } = await probe(url)
+  return makePoster(url, storageKey, duration ?? 0)
+}
+
 // The portal's poster frame, when the browser could not make one at upload.
 // Same place and moment as lib/video-poster.ts: a second in, or a quarter of
 // the way into a very short clip.

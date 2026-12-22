@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { sendApprovalConfirmationEmail, sendRevisionRequestEmail, sendAdminDeliveryViewedEmail, sendAdminDeliveryApprovedEmail, sendAdminRevisionRequestedEmail, sendAdminFileDownloadedEmail } from '@/lib/email'
 import { isAdminViewing } from '@/lib/admin-ip'
+import { isClientVisible } from '@/lib/delivery-visibility'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { emitAssistantEvent } from '@/lib/tui/events'
 import { getClientSession } from '@/lib/client-auth'
@@ -168,7 +169,7 @@ export async function approveDelivery(deliveryFileId: string, jobId: string, por
     whoIsAsking(admin, client, claimedName),
   ])
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
-  if (!file || fileJobId !== jobId) return { error: 'Not authorised.' }
+  if (!file || fileJobId !== jobId || !isClientVisible(file.delivery_status)) return { error: 'Not authorised.' }
   // Already approved (a second tap, or a second tab): nothing changes, so
   // nothing is sent. This used to email the client and Arlo again and set the
   // job back to approved even if it had moved on to delivered since.
@@ -246,10 +247,10 @@ export async function requestDeliverableRevision(prevState: { error?: string; su
 
   // The file comes from the browser, so it must belong to this deliverable.
   const [{ data: file }, requestedBy] = await Promise.all([
-    admin.from('delivery_files').select('id, original_name').eq('id', fileId).eq('deliverable_id', deliverableId).maybeSingle(),
+    admin.from('delivery_files').select('id, original_name, delivery_status').eq('id', fileId).eq('deliverable_id', deliverableId).maybeSingle(),
     whoIsAsking(admin, client, claimedName),
   ])
-  if (!file) return { error: 'That file is no longer here. Refresh the page and try again.' }
+  if (!file || !isClientVisible(file.delivery_status)) return { error: 'That file is no longer here. Refresh the page and try again.' }
 
   const limit = deliverable.revision_limit ?? 2
   const used = deliverable.revisions_used ?? 0
@@ -352,7 +353,7 @@ export async function markDownloaded(deliveryFileId: string, jobId: string, port
     .eq('id', deliveryFileId)
     .single()
   const fileJobId = (file?.deliverables as unknown as { job_id: string } | null)?.job_id
-  if (!file || fileJobId !== jobId) return
+  if (!file || fileJobId !== jobId || !isClientVisible(file.delivery_status)) return
 
   const adminViewing = await isAdminViewing()
   // Don't notify when the studio owner is the one downloading.

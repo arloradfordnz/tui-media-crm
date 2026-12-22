@@ -11,6 +11,11 @@ type Db = SupabaseClient
 
 export const DELIVERY_STATUSES = ['not_sent', 'sent', 'viewed', 'approved'] as const
 
+/** Where a delivery's file lives in R2. */
+export function deliveryStorageKey(deliverableId: string, fileName: string) {
+  return `${deliverableId}/${Date.now()}_${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+}
+
 export async function deleteDeliveryFile(db: Db, fileId: string): Promise<{ error?: string; name?: string }> {
   // The row first: if that fails, the file is still there to play.
   const { data: file, error } = await db.from('delivery_files').delete().eq('id', fileId).select('file_name, original_name').maybeSingle()
@@ -35,6 +40,14 @@ export async function setDeliveryStatus(db: Db, fileId: string, status: string):
   // Anything else would be written straight to the row and break every
   // status badge and the portal's approve button, which only know these four.
   if (!(DELIVERY_STATUSES as readonly string[]).includes(status)) return { error: `Unknown delivery status "${status}".`, badRequest: true }
+
+  // A draft is delivered when it leaves 'not_sent', not when it was uploaded.
+  // created_at is the date the reminders, retention and portal read, so
+  // without this a draft held for a week is chased the day after it is sent.
+  if (status !== 'not_sent') {
+    const { error } = await db.from('delivery_files').update({ created_at: new Date().toISOString() }).eq('id', fileId).eq('delivery_status', 'not_sent')
+    if (error) return { error: error.message }
+  }
 
   const updates: Record<string, unknown> = { delivery_status: status }
   if (status === 'viewed') updates.viewed_at = new Date().toISOString()
