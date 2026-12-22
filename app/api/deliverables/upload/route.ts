@@ -1,9 +1,10 @@
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
-import { signedUploadUrl, deleteObject } from '@/lib/r2'
+import { signedUploadUrl } from '@/lib/r2'
 import { sendPortalDeliveryEmail } from '@/lib/email'
 import { NextRequest, after } from 'next/server'
-import { isPhotoMime, makeThumb, markThumbReady, thumbKey } from '@/lib/thumbs'
+import { isPhotoMime, makeThumb, markThumbReady } from '@/lib/thumbs'
+import { deleteDeliveryFile } from '@/lib/crm/files'
 import { APP_URL } from '@/lib/app-config'
 
 // Step 1: client requests a presigned PUT URL and creates a pending DB row.
@@ -141,21 +142,8 @@ export async function DELETE(request: NextRequest) {
     return Response.json({ error: 'fileId is required.' }, { status: 400 })
   }
 
-  const { data: file } = await supabase
-    .from('delivery_files')
-    .select('file_name')
-    .eq('id', fileId)
-    .single()
-
-  // The row first: if that fails, the file is still there to play.
-  const { error } = await supabase.from('delivery_files').delete().eq('id', fileId)
-  if (error) {
-    return Response.json({ error: error.message }, { status: 500 })
-  }
-
-  if (file?.file_name) {
-    await Promise.allSettled([deleteObject(file.file_name), deleteObject(thumbKey(file.file_name))])
-  }
+  const { error } = await deleteDeliveryFile(supabase, fileId)
+  if (error) return Response.json({ error }, { status: 500 })
 
   return Response.json({ ok: true })
 }

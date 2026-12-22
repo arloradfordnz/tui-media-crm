@@ -3,12 +3,12 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createServerSupabaseClient } from '@/lib/supabase'
-import { sendRevisionResponseEmail } from '@/lib/email'
 import type { DuplicateJobMatch } from '@/lib/job-naming'
 import { removeShootEvent } from '@/lib/job-calendar'
 import { after } from 'next/server'
 // What a job save does lives in lib/crm/jobs.ts, which the MCP tools call too.
 import { createJob as createJobRecord, updateJob as updateJobRecord, setJobStatus } from '@/lib/crm/jobs'
+import { addRevision as addRevisionRecord, answerRevision } from '@/lib/crm/revisions'
 
 export async function createJob(
   prevState: { error?: string; duplicate?: DuplicateJobMatch } | undefined,
@@ -182,98 +182,22 @@ export async function toggleTask(taskId: string, completed: boolean) {
 
 export async function addRevision(prevState: { error?: string } | undefined, formData: FormData) {
   const jobId = formData.get('jobId') as string
-  const request = formData.get('request') as string
-  const fileId = (formData.get('fileId') as string | null) || null
-
-  if (!fileId) return { error: 'Choose which video or photo the changes are for.' }
-  if (!request) return { error: 'Please describe the changes requested.' }
-
   const supabase = await createServerSupabaseClient()
-  // Every revision is about one file. Its deliverable comes from the file, and
-  // the join to deliverables confirms the file is on this job.
-  const [{ data: job }, { data: file }] = await Promise.all([
-    supabase.from('jobs').select('revisions_used, client_id, name').eq('id', jobId).single(),
-    supabase.from('delivery_files').select('id, original_name, deliverables!inner(id, title, revisions_used, job_id)').eq('id', fileId).eq('deliverables.job_id', jobId).maybeSingle(),
-  ])
-  if (!job) return { error: 'Job not found.' }
-  if (!file) return { error: 'That file is not on this job.' }
-  const deliverable = file.deliverables as unknown as { id: string; title: string; revisions_used: number | null }
-
-  // Tied to a video, the round counts that video's rounds, the same as a
-  // request from the portal. Either way the job's own tally still goes up.
-  const jobUsed = job.revisions_used + 1
-  const round = (deliverable.revisions_used ?? 0) + 1
-  const label = `"${file.original_name}" round ${round}`
-
-  await Promise.all([
-    supabase.from('revisions').insert({ job_id: jobId, deliverable_id: deliverable.id, delivery_file_id: file.id, round, request }),
-    supabase.from('jobs').update({ revisions_used: jobUsed }).eq('id', jobId),
-    supabase.from('deliverables').update({ revisions_used: round }).eq('id', deliverable.id),
-    supabase.from('activities').insert({ action: 'revision_requested', details: `${label} requested`, job_id: jobId, client_id: job.client_id }),
-    supabase.from('notifications').insert({ title: 'Revision Requested', message: `${label} for "${job.name}"`, type: 'revision_request', job_id: jobId, client_id: job.client_id }),
-  ])
-
+  const res = await addRevisionRecord(supabase, jobId, (formData.get('fileId') as string | null) || '', formData.get('request') as string)
+  if (res.error) return { error: res.error }
   revalidatePath(`/dashboard/jobs/${jobId}`)
   return {}
 }
 
-// Accept, decline, or reply to a client revision request. Accept/decline set the
-// revision status; a plain reply keeps it pending. The client is emailed either way.
 export async function respondToRevision(
   revisionId: string,
   jobId: string,
   response: 'accepted' | 'declined' | 'reply',
   reply?: string,
 ) {
-  const trimmedReply = (reply ?? '').trim()
-  if (response === 'reply' && !trimmedReply) return { error: 'Please write a reply first.' }
-
   const supabase = await createServerSupabaseClient()
-  const { data: revision } = await supabase
-    .from('revisions')
-    .select('id, round, status, job_id, requested_by')
-    .eq('id', revisionId)
-    .single()
-  if (!revision || revision.job_id !== jobId) return { error: 'Revision not found.' }
-
-  const { data: job } = await supabase
-    .from('jobs')
-    .select('id, name, client_id, clients(name, email)')
-    .eq('id', jobId)
-    .single()
-  if (!job) return { error: 'Job not found.' }
-
-  const update: Record<string, unknown> = { responded_at: new Date().toISOString() }
-  if (response !== 'reply') update.status = response
-  if (trimmedReply) update.reply = trimmedReply
-
-  const { error: updateError } = await supabase.from('revisions').update(update).eq('id', revisionId)
-  if (updateError) return { error: updateError.message }
-
-  const verb = response === 'reply' ? 'replied to' : response
-  await supabase.from('activities').insert({
-    action: response === 'reply' ? 'revision_replied' : `revision_${response}`,
-    details: `Revision round ${revision.round}${revision.requested_by ? ` from ${revision.requested_by}` : ''} ${verb}`,
-    job_id: jobId,
-    client_id: job.client_id,
-  })
-
-  const clientRel = job.clients as unknown as { name: string; email: string | null } | null
-  if (clientRel?.email) {
-    await sendRevisionResponseEmail(
-      clientRel.email,
-      clientRel.name,
-      job.name,
-      revision.round,
-      response,
-      trimmedReply || null,
-      job.client_id ?? undefined,
-      jobId,
-      null,
-      (revision.requested_by as string | null) ?? null,
-    )
-  }
-
+  const res = await answerRevision(supabase, revisionId, response, reply, jobId)
+  if (res.error !== undefined) return { error: res.error }
   revalidatePath(`/dashboard/jobs/${jobId}`)
-  return { success: true, emailed: !!clientRel?.email }
+  return { success: true, emailed: !!res.emailed }
 }

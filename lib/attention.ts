@@ -15,6 +15,7 @@ import { longDate, replyMailto } from './wedding-enquiry'
 import { eventDay } from './shoot-pack'
 import { postsByWeek, slotsForWeek, weekStart, POSTS_PER_WEEK } from './instagram-slots'
 import { actionHref, describeAction, doneLabel, type EmailAction } from './email-actions'
+import { SETTING_WEEK_HIDDEN_KINDS, parseHiddenKinds } from './crm/setting-keys'
 
 export type Severity = 'urgent' | 'due' | 'watch'
 
@@ -133,6 +134,7 @@ export async function getAttention(
     monthSetupRes,
     weddingEnquiriesRes,
     postsThisWeek,
+    hiddenKindsRes,
   ] = await Promise.all([
     supabase
       .from('events')
@@ -269,6 +271,8 @@ export async function getAttention(
       .limit(10),
     // Tui Media's own Instagram posts this week, against two slots.
     postsByWeek(supabase, weekStart(todayISO), todayISO).catch(() => null),
+    // Kinds of row Arlo has switched off altogether (lib/crm/settings.ts).
+    supabase.from('app_settings').select('value').eq('key', SETTING_WEEK_HIDDEN_KINDS).maybeSingle(),
   ])
 
   const items: AttentionItem[] = []
@@ -589,7 +593,8 @@ export async function getAttention(
       .filter((d) => d.until === null || new Date(d.until) > now)
       .map((d) => d.key)
   )
-  const visible = items.filter((i) => !putAway.has(i.key))
+  const hiddenKinds = new Set(parseHiddenKinds(hiddenKindsRes?.data?.value))
+  const visible = items.filter((i) => !putAway.has(i.key) && !hiddenKinds.has(i.kind))
   visible.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 
   const weekEvents = ((weekEventsRes?.data ?? []) as {

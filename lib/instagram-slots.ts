@@ -3,9 +3,12 @@
 // Agreed on 15 November 2026. There is no Instagram connection, so a post is
 // logged by hand ("Posted it" on Today) into social_posts. The slots are not
 // stored: they are worked out per week, shown on the calendar as read-only
-// entries, and a slot counts as done when that week has at least as many
+// entries when the instagram_calendar setting is on (Arlo turned them off on
+// 22 December 2026), and a slot counts as done when that week has at least as many
 // posts as slots up to and including it. So posting twice on Monday covers
 // the week, and a post on Wednesday covers Tuesday.
+
+import { SETTING_INSTAGRAM_CALENDAR } from '@/lib/crm/setting-keys'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any
@@ -58,4 +61,10 @@ export async function slotEvents(db: Db, from: string, to: string) {
     }
   }
   return out
+}
+
+/** slotEvents, or nothing when the slots are switched off for the calendar. */
+export async function calendarSlotEvents(db: Db, from: string, to: string): Promise<Awaited<ReturnType<typeof slotEvents>>> {
+  const { data } = await db.from('app_settings').select('value').eq('key', SETTING_INSTAGRAM_CALENDAR).maybeSingle()
+  return data?.value === 'on' ? slotEvents(db, from, to) : []
 }

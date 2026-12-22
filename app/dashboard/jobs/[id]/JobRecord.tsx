@@ -721,7 +721,7 @@ export default function JobRecord({ job }: { job: JobData }) {
                             <Download className="w-4 h-4" />
                           </a>
                           <button type="button" onClick={() => handleDeleteFile(d.id, f)} className="btn-icon" style={{ color: 'var(--danger)' }} title="Remove file" aria-label={`Remove ${f.originalName}`}>
-                            <Trash2 className="w-4 h-4" />
+                            <X className="w-4 h-4" />
                           </button>
                         </div>
                       ))}

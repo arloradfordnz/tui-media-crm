@@ -5,6 +5,7 @@ import { createServerSupabaseClient } from '@/lib/supabase'
 import { createAdminClient, getAuthUser } from '@/lib/supabase-admin'
 import { checkPassword } from '@/lib/password-strength'
 import { breachCount } from '@/lib/pwned'
+import { parseAdminIps } from '@/lib/crm/settings'
 import { disconnectGoogle, getGoogleAccount } from '@/lib/google'
 import { SETTING_CALENDAR_ID, SETTING_CALENDAR_NAME, listGoogleCalendars, syncGoogleCalendar } from '@/lib/google-calendar'
 
@@ -74,15 +75,9 @@ export async function saveRetainerInvoiceDay(prevState: { error?: string; succes
 // database rather than only in ADMIN_IPS so it can be changed without a deploy.
 export async function saveAdminIps(prevState: { error?: string; success?: boolean } | undefined, formData: FormData) {
   const raw = (formData.get('adminIps') as string) || ''
-  const ips = [...new Set(
-    raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
-  )]
-  // Deliberately permissive: IPv6, IPv4 and CGNAT addresses all show up here
-  // and a strict pattern would reject a real one. An address that never
-  // matches simply never suppresses anything.
-  const bad = ips.find((ip) => ip.length > 45 || /[^0-9a-fA-F:.]/.test(ip))
-  if (bad) return { error: `"${bad}" doesn't look like an IP address.` }
-  return saveAppSetting('admin_ips', ips.join(','))
+  const parsed = parseAdminIps(raw)
+  if ('error' in parsed) return { error: parsed.error }
+  return saveAppSetting('admin_ips', parsed.value)
 }
 
 // ── Google ───────────────────────────────────────────────────────────────────

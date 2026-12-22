@@ -21,6 +21,8 @@ import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 import { nzDay, addDays } from '@/lib/format'
 import { getAttention } from '@/lib/attention'
+import { CRM_TOOLS, CRM_MUTATING, CRM_CONFIRM, describeCrmTool, runCrmTool } from '@/lib/tui/crm-tools'
+import { updateJob as updateJobRecord } from '@/lib/crm/jobs'
 import { uploadToPortal, describeUpload, VERSION_LABELS } from '@/lib/tui/portal-upload'
 
 // Tool definitions + executor for the Tui assistant (app/api/ai/chat). Every
@@ -94,6 +96,7 @@ export const MUTATING_TOOLS = new Set([
   'add_subscription', 'update_subscription', 'cancel_subscription',
   'send_portal_login', 'send_proposal', 'send_document_to_client',
   'remember', 'update_memory', 'forget',
+  ...CRM_MUTATING,
 ])
 
 // ── Confirmation gate ────────────────────────────────────────
@@ -135,6 +138,9 @@ export const CONFIRM_TOOLS = new Set([
   'create_xero_repeating_invoice',
   'update_xero_repeating_invoice',
   'delete_xero_repeating_invoice',
+  // Emails to a client: a revision answer, a finished file, a portal invite to
+  // a new address.
+  ...CRM_CONFIRM,
 ])
 
 // Stable identity for one specific proposed action. Keys are sorted so the
@@ -151,7 +157,7 @@ export function toolFingerprint(name: string, input: Record<string, unknown>): s
 // forward step Arlo asked for, so its card is green; the rest destroy
 // something and stay red.
 export function confirmTone(name: string): 'go' | 'danger' {
-  return name === 'send_xero_invoice' || name === 'send_proposal' || name === 'send_document_to_client' || name === 'upload_to_portal' ? 'go' : 'danger'
+  return name === 'send_xero_invoice' || name === 'send_proposal' || name === 'send_document_to_client' || name === 'upload_to_portal' || CRM_CONFIRM.includes(name) ? 'go' : 'danger'
 }
 
 const nzdFmt = new Intl.NumberFormat('en-NZ', { style: 'currency', currency: 'NZD' })
@@ -228,7 +234,7 @@ async function describeAction(name: string, input: Record<string, unknown>): Pro
         ? `Stop ${current.contactName}'s repeating invoice (${nzdFmt.format(current.total)} a month, next ${current.nextScheduledDate}). Invoices already raised stay.`
         : 'Stop this repeating invoice. Invoices already raised stay.'
     }
-    default: return `Run ${name}.`
+    default: return (await describeCrmTool(name, input)) ?? `Run ${name}.`
   }
 }
 
@@ -241,7 +247,8 @@ export type ExecuteToolOptions = {
 // Everything Arlo keeps in the CRM, so Tui can read and change any of it, not
 // only the parts that have a dedicated tool. Deliberately listed rather than
 // "every table": integration secrets, connected accounts, portal logins,
-// app settings (admin IPs, calendar links), caches and the assistant's own
+// raw app settings (get_settings and update_setting cover the ones that are
+// Arlo's to change), caches and the assistant's own
 // bookkeeping are infrastructure, not CRM data, and stay out of reach.
 export const CRM_READ_TABLES = [
   'clients', 'jobs', 'job_tasks', 'deliverables', 'revisions', 'proposals', 'documents',
@@ -249,7 +256,7 @@ export const CRM_READ_TABLES = [
   'social_links', 'email_templates', 'job_templates', 'template_tasks', 'template_deliverables',
   'files', 'delivery_files', 'activities', 'notifications', 'client_emails', 'email_logs',
   'sms_messages', 'ai_memories', 'assistant_flags', 'business_health_reports',
-  'social_posts',
+  'social_posts', 'leads', 'job_locations', 'client_photos', 'retainer_waivers',
 ]
 // Jobs, events and proposals are left to their own tools, which keep
 // Google Calendar, the client portal and the send/accept flow in step. Client
@@ -259,6 +266,7 @@ export const CRM_WRITE_TABLES = [
   'clients', 'job_tasks', 'deliverables', 'revisions', 'documents', 'todos', 'notes', 'gear',
   'time_entries', 'subscriptions', 'business_info', 'social_links', 'email_templates',
   'job_templates', 'template_tasks', 'template_deliverables', 'activities', 'notifications',
+  'social_posts', 'leads',
 ]
 // Never handed back, whatever the table.
 const HIDDEN_COLUMNS = ['password_hash']
@@ -422,6 +430,17 @@ export const TOOLS: Anthropic.Tool[] = [
         quote_value: { type: 'number' },
         notes: { type: 'string' },
         status: { type: 'string', enum: ['enquiry', 'booked', 'preproduction', 'shootday', 'editing', 'review', 'approved', 'live', 'delivered', 'handed_over', 'cancelled'] },
+        expected_amount: { type: 'number', description: 'Payment expected.' },
+        expected_payment_date: { type: 'string', description: 'YYYY-MM-DD. Empty clears it.' },
+        estimated_hours: { type: 'number' },
+        hourly_rate: { type: 'number' },
+        revision_limit: { type: 'number', description: 'Revision rounds included, 0 to 100.' },
+        ad_platform: { type: 'string', description: 'Video ad projects only, like the four below.' },
+        ad_account_ref: { type: 'string' },
+        ad_spend_budget: { type: 'number' },
+        campaign_launched_at: { type: 'string', description: 'YYYY-MM-DD. Empty clears it.' },
+        campaign_ends_at: { type: 'string', description: 'YYYY-MM-DD. Empty clears it.' },
+        handover_at: { type: 'string', description: 'YYYY-MM-DD. Empty clears it.' },
       },
       required: ['job_id'],
     },
@@ -1403,7 +1422,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'crm_write',
-    description: `Change anything in the CRM that the other tools do not cover: add, edit or delete notes, gear, time entries, revisions, deliverables, job tasks, to-dos, business info, social links, email and job templates, notifications, activities, subscriptions, client fields, and documents that are not signed contracts. Prefer the dedicated tool where one exists (update_job, update_client, create_event, update_proposal, update_contract) because those keep the calendar, the portal and the drafter in step; jobs, events and proposals are only changed through them. Read a row first with crm_read if you need its columns. Accepted proposals and signed contracts are locked and every write to them is refused. Tables: ${CRM_WRITE_TABLES.join(', ')}.`,
+    description: `Change anything in the CRM that the other tools do not cover: add, edit or delete notes, gear, time entries, revisions, deliverables, job tasks, to-dos, business info, social links, email and job templates, notifications, activities, subscriptions, leads, Instagram posts (social_posts, one row per post with posted_on), client fields, and documents that are not signed contracts. Prefer the dedicated tool where one exists (update_job, update_client, create_event, update_proposal, update_contract) because those keep the calendar, the portal and the drafter in step; jobs, events and proposals are only changed through them. Read a row first with crm_read if you need its columns. Accepted proposals and signed contracts are locked and every write to them is refused. Tables: ${CRM_WRITE_TABLES.join(', ')}.`,
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -1415,6 +1434,7 @@ export const TOOLS: Anthropic.Tool[] = [
       required: ['table', 'action'],
     },
   },
+  ...CRM_TOOLS,
 ]
 
 // ── Tool Executor ──────────────────────────────────────────────────────────────
@@ -1660,35 +1680,35 @@ export async function executeTool(
     }
 
     case 'update_job': {
-      const updates: Record<string, unknown> = {}
-      if (input.name !== undefined) updates.name = input.name
-      if (input.shoot_date !== undefined) updates.shoot_date = input.shoot_date ? new Date(input.shoot_date as string).toISOString() : null
-      if (input.shoot_location !== undefined) updates.shoot_location = input.shoot_location || null
-      if (input.quote_value !== undefined) updates.quote_value = input.quote_value != null ? Number(input.quote_value) : null
-      if (input.notes !== undefined) updates.notes = input.notes || null
-      if (input.status !== undefined) updates.status = input.status
-      // Revenue is bucketed by delivered_at, so stamp it on the transition
-      // only. Editing an already-delivered job with status 'delivered' in the
-      // call used to move its revenue into the current month.
-      if (input.status === 'delivered') {
-        const { data: current } = await supabase.from('jobs').select('status').eq('id', input.job_id as string).maybeSingle()
-        if (current && current.status !== 'delivered') updates.delivered_at = new Date().toISOString()
+      // The same save as the job form (lib/crm/jobs.ts): the calendar, the
+      // activity log and the delivered date all follow.
+      const jobId = String(input.job_id ?? '')
+      const text = (k: string) => (input[k] === undefined ? undefined : (input[k] as string) || null)
+      const num = (k: string) => (input[k] === undefined ? undefined : input[k] === null ? null : Number(input[k]))
+      const limit = num('revision_limit')
+      if (limit !== undefined && (limit === null || !Number.isInteger(limit) || limit < 0 || limit > 100)) return JSON.stringify({ error: 'revision_limit must be a whole number from 0 to 100.' })
+      const rate = num('hourly_rate')
+      const extras = { ...(limit !== undefined ? { revision_limit: limit } : {}), ...(rate !== undefined ? { hourly_rate: rate } : {}) }
+      const campaign = {
+        adPlatform: text('ad_platform'), adAccountRef: text('ad_account_ref'), adSpendBudget: num('ad_spend_budget'),
+        campaignLaunchedAt: text('campaign_launched_at'), campaignEndsAt: text('campaign_ends_at'), handoverAt: text('handover_at'),
       }
-
-      const { data, error } = await supabase.from('jobs').update(updates).eq('id', input.job_id as string).select('id, name').single()
-      if (error) return JSON.stringify({ error: dbErrorMessage(error) })
-
-      if (input.status) {
-        await supabase.from('activities').insert({
-          action: 'status_changed',
-          details: `Status changed to ${input.status}`,
-          job_id: input.job_id as string,
-        })
+      const patch = {
+        name: input.name as string | undefined, shootDate: text('shoot_date'), shootLocation: text('shoot_location'),
+        quoteValue: num('quote_value'), expectedAmount: num('expected_amount'), expectedPaymentDate: text('expected_payment_date'),
+        estimatedHours: num('estimated_hours'), notes: text('notes'), status: (input.status as string) || undefined,
+        ...(Object.values(campaign).some((v) => v !== undefined) ? { campaign } : {}),
       }
-
-      await syncShootEvent(supabase, input.job_id as string)
-
-      return JSON.stringify({ success: true, job: data })
+      const hasPatch = Object.values(patch).some((v) => v !== undefined)
+      if (!hasPatch && !Object.keys(extras).length) return JSON.stringify({ error: 'Nothing to change.' })
+      if (Object.keys(extras).length) {
+        const { data, error } = await supabase.from('jobs').update(extras).eq('id', jobId).select('id, name').maybeSingle()
+        if (error) return JSON.stringify({ error: dbErrorMessage(error) })
+        if (!data) return JSON.stringify({ error: 'Job not found.' })
+        if (!hasPatch) return JSON.stringify({ success: true, job: data })
+      }
+      const res = await updateJobRecord(supabase, jobId, patch)
+      return JSON.stringify(res.error ? { error: res.error } : { success: true, job: res.job })
     }
 
     case 'update_job_status': {
@@ -3024,6 +3044,6 @@ export async function executeTool(
     }
 
     default:
-      return JSON.stringify({ error: `Unknown tool: ${name}` })
+      return (await runCrmTool(name, input, supabase, executeTool)) ?? JSON.stringify({ error: `Unknown tool: ${name}` })
   }
 }

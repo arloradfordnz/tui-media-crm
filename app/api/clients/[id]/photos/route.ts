@@ -1,8 +1,9 @@
 import { after } from 'next/server'
-import { makeThumb, markThumbReady, thumbKey } from '@/lib/thumbs'
+import { makeThumb, markThumbReady } from '@/lib/thumbs'
 import { createServerSupabaseClient } from '@/lib/supabase'
 import { getAuthUser, unauthorizedResponse } from '@/lib/supabase-admin'
-import { signedUploadUrl, signedDownloadUrl, deleteObject } from '@/lib/r2'
+import { signedUploadUrl, signedDownloadUrl } from '@/lib/r2'
+import { deleteClientPhoto } from '@/lib/crm/files'
 
 // Photos on a client's portal (client_photos). Same three-step upload as
 // deliverables: POST makes the row and a presigned PUT, the browser sends the
@@ -108,15 +109,7 @@ export async function DELETE(request: Request, { params }: Params) {
   const { id } = await params
   const { photoId } = await request.json()
   const supabase = await createServerSupabaseClient()
-  const { data: photo } = await supabase
-    .from('client_photos')
-    .select('file_name')
-    .eq('id', photoId)
-    .eq('client_id', id)
-    .single()
-  if (!photo) return Response.json({ error: 'Not found.' }, { status: 404 })
-  try { await deleteObject(photo.file_name) } catch { /* already gone */ }
-  try { await deleteObject(thumbKey(photo.file_name)) } catch { /* never made */ }
-  await supabase.from('client_photos').delete().eq('id', photoId).eq('client_id', id)
+  const { error, notFound } = await deleteClientPhoto(supabase, photoId, id)
+  if (error) return Response.json({ error }, { status: notFound ? 404 : 500 })
   return Response.json({ ok: true })
 }

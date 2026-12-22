@@ -1,6 +1,6 @@
 import { createServerSupabaseClient } from '@/lib/supabase'
 import CalendarView from './CalendarView'
-import { slotEvents } from '@/lib/instagram-slots'
+import { calendarSlotEvents } from '@/lib/instagram-slots'
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string }> }) {
   const params = await searchParams
@@ -28,9 +28,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       .order('start_time', { ascending: true }),
     supabase.from('jobs').select('id, name, client_id').order('name', { ascending: true }),
     supabase.from('clients').select('id, name').order('name', { ascending: true }),
-    // Tui Media's two Instagram posts a week, worked out rather than stored,
-    // so they never reach the phone calendar. Empty before the migration.
-    slotEvents(supabase, firstDay, lastDay).catch(() => []),
+    // Tui Media's two Instagram posts a week, worked out rather than stored.
+    // Off unless the instagram_calendar setting is on (lib/crm/settings.ts).
+    calendarSlotEvents(supabase, firstDay, lastDay).catch(() => []),
   ])
 
   // Normalise for CalendarView (expects camelCase)
