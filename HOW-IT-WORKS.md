@@ -116,6 +116,28 @@ is never saved**, and nothing is marked as read. Reply to the client from Gmail
 and the row leaves Your week on the next sync; anything older than ten
 days drops off regardless. Thank-yous and FYIs are filed but not shown.
 
+A row with a one-tap button clears itself too. After you use the button it
+stays for the rest of that day (so Undo is handy), then goes. It also goes if
+you put the booking on the calendar some other way. If the client asked a
+question as well, or asked to move a booking, the row turns back into an
+ordinary one until you reply.
+
+## Did the shoot happen?
+
+Once a shoot should be over (its end time, two hours after its start, or 5pm if
+it has no times), Your week asks **Did the shoot happen?**
+
+- **Yes** logs it. If there is no address it then asks **where it was**, which
+  goes on the job (or on the shoot, if it has no job) and into the mileage log.
+- **No** keeps it on the calendar marked as not having happened, and it stops
+  counting toward the client's month and the mileage log. Give it a new date and
+  it asks again after that day.
+
+It doesn't ask when the CRM can already tell: you logged the shoot afterwards,
+or it was the job's only shoot and the job is already in editing or later. Two
+calendar entries for the same client on the same day count as one shoot. It
+stops asking after 14 days. The rules are in `lib/shoot-check.ts`.
+
 Mail from someone who is not on a client record is ignored. If a client writes
 from a new address, add it to their record. `POST /api/client-mail/sync`
 (signed in, or `Bearer CRON_SECRET`) forces a sync past the throttle.

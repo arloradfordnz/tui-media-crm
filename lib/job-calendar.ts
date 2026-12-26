@@ -11,6 +11,8 @@
 // not a copy: the job is the source of truth, and the event is derived, so
 // moving the shoot moves the event and clearing the shoot removes it.
 
+import { eventDay } from '@/lib/shoot-pack'
+
 type Supa = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const SHOOT_EVENT_TYPE = 'shoot'
@@ -33,20 +35,32 @@ export async function syncShootEvent(supabase: Supa, jobId: string): Promise<voi
 
     if (!job) return
 
-    const { data: existing } = await supabase
+    const { data: shoots } = await supabase
       .from('events')
-      .select('id, date, start_time, end_time, notes')
+      .select('id, date, notes, from_job, shoot_outcome')
       .eq('job_id', jobId)
       .eq('event_type', SHOOT_EVENT_TYPE)
-      .limit(1)
-      .maybeSingle()
+    const rows = (shoots ?? []) as { id: string; date: string; notes: string | null; from_job: boolean; shoot_outcome: string | null }[]
+
+    // Only the mirror follows the job. A job can have other shoots on the
+    // calendar (a retainer month's second one, or one logged by hand), and a
+    // shoot that has happened is a record: neither moves or goes because the
+    // job's date did.
+    const mirror = rows.find((e) => e.from_job && e.shoot_outcome !== 'happened') ?? null
 
     // Shoot date cleared, or never set: there is nothing to be on the
     // calendar. Removing rather than leaving a stale entry, because a shoot
     // that is no longer booked showing up on Thursday is worse than nothing.
     if (!job.shoot_date) {
-      if (existing) await supabase.from('events').delete().eq('id', existing.id)
+      if (mirror) await supabase.from('events').delete().eq('id', mirror.id)
       return
+    }
+
+    // A shoot already on that day is this shoot, whoever put it there.
+    const day = eventDay(job.shoot_date)
+    const existing = rows.find((e) => eventDay(e.date) === day) ?? mirror
+    if (mirror && existing && mirror.id !== existing.id) {
+      await supabase.from('events').delete().eq('id', mirror.id)
     }
 
     const clientName = (job.clients as { name?: string } | null)?.name
@@ -57,6 +71,7 @@ export async function syncShootEvent(supabase: Supa, jobId: string): Promise<voi
         .from('events')
         .update({
           title,
+          from_job: true,
           // Kept in step with the job so a shoot that moves client (or one
           // mirrored before events carried a client at all) still counts
           // toward the right retainer month.
@@ -76,6 +91,7 @@ export async function syncShootEvent(supabase: Supa, jobId: string): Promise<voi
       job_id: jobId,
       client_id: job.client_id ?? null,
       title,
+      from_job: true,
       event_type: SHOOT_EVENT_TYPE,
       date: job.shoot_date,
       notes: job.shoot_location || null,

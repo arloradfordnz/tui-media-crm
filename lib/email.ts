@@ -988,6 +988,8 @@ export async function sendDeliveryReminderEmail(
   to: string,
   clientName: string,
   jobName: string,
+  /** The videos still waiting, so nobody who has approved the others wonders which. */
+  titles: string[],
   portalUrl: string,
   daysSinceViewed: number | null,
   clientId?: string,
@@ -995,14 +997,19 @@ export async function sendDeliveryReminderEmail(
   brand?: string | null,
 ) {
   const subject = `Just checking in — ${jobName}`
+  const ink = (t: string) => `<span style="color:${C.ink};">${esc(t)}</span>`
+  const many = titles.length > 1
+  const which = titles.length
+    ? `${new Intl.ListFormat('en-NZ').format(titles.map(ink))} for ${ink(jobName)}`
+    : `your video for ${ink(jobName)}`
   // Two versions: they opened it and went quiet, or it has not been opened yet.
   const opener = daysSinceViewed === null
-    ? `Just a nudge. Your video for <span style="color:${C.ink};">${esc(jobName)}</span> is in your portal, ready for you to watch.`
-    : `Just a nudge. You had a look at your video for <span style="color:${C.ink};">${esc(jobName)}</span> ${daysSinceViewed <= 1 ? 'a day' : `${daysSinceViewed} days`} ago and haven't had a chance to come back to it yet.`
+    ? `Just a nudge. ${which.charAt(0) === 'y' ? `Y${which.slice(1)}` : which} ${many ? 'are' : 'is'} in your portal, ready for you to watch.`
+    : `Just a nudge. You had a look at ${which} ${daysSinceViewed <= 1 ? 'a day' : `${daysSinceViewed} days`} ago and haven't had a chance to come back to ${many ? 'them' : 'it'} yet.`
   const html = (id: BrandIdentity) => wrapFor(id, `
     ${buildGreeting(clientName, id)}
     <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0 0 16px;">${opener}</p>
-    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">No rush at all. Whenever you're ready, you can approve it or send through any feedback straight from the portal.</p>
+    <p style="color:${C.muted};font-size:15px;line-height:1.7;margin:0;">No rush at all. Whenever you're ready, you can approve ${many ? 'them' : 'it'} or send through any feedback straight from the portal.</p>
     ${button(portalUrl, 'Open your portal')}
     <p style="color:${C.muted};font-size:13px;line-height:1.5;margin:16px 0 0;">If anything's unclear or you'd rather talk it through, email <a href="mailto:${ADMIN_EMAIL}" style="color:${C.ink};text-decoration:underline;">${ADMIN_EMAIL}</a>.</p>
   `)

@@ -2558,6 +2558,8 @@ a.section-head-meta::after,
   cursor: pointer;
 }
 .suggest-link:hover { color: var(--text-primary); }
+/* The address field on a "Where was the shoot?" row. */
+.shoot-where { margin-top: 8px; max-width: 340px; }
 .suggest-error { flex-basis: 100%; text-align: right; font-size: var(--t-xs); color: var(--danger); }
 
 @media (max-width: 768px) {

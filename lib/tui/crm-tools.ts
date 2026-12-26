@@ -6,6 +6,7 @@ import { addLocation, changeLocation, recalcLocation, removeLocation, setLocatio
 import { addPerson, listPeople, removePerson, resendInvite } from '@/lib/crm/portal-people'
 import { addRevision, answerRevision, type RevisionResponse } from '@/lib/crm/revisions'
 import { deleteClientPhoto, deleteDeliveryFile, setDeliveryStatus } from '@/lib/crm/files'
+import { setShootLocation, setShootOutcome } from '@/lib/crm/shoot-outcome'
 import { runSuggestion, undoSuggestion } from '@/lib/crm/email-suggestion'
 import { syncCalendarNow } from '@/lib/crm/calendar'
 import { writeShotList } from '@/lib/shoot-pack'
@@ -46,6 +47,11 @@ export const CRM_TOOLS: Anthropic.Tool[] = [
       address: str('For add and change.'),
       shoot_date: str('YYYY-MM-DD, for add and set_date. Empty clears it.'),
     }, ['action']),
+  },
+  {
+    name: 'confirm_shoot',
+    description: 'Answer the "Did the shoot happen?" and "Where was the shoot?" rows in Your week. happened false means it did not go ahead, so it stops counting toward the client\'s month and the mileage log. Pass address when Arlo says where it was. event_id comes from get_your_week or list_events.',
+    input_schema: obj({ event_id: str(), happened: { type: 'boolean' }, address: str('Where it was, for the mileage log.') }, ['event_id']),
   },
   {
     name: 'shot_list',
@@ -197,6 +203,17 @@ export async function runCrmTool(
         : action === 'recalculate' ? await recalcLocation(db, locationId)
         : { error: 'action must be add, change, set_date, recalculate or remove.' }
       return res.error !== undefined ? fail(res.error) : ok({ location: res.row, ...('warning' in res && res.warning ? { warning: res.warning } : {}) })
+    }
+
+    case 'confirm_shoot': {
+      if (typeof input.happened !== 'boolean' && !s('address')) return fail('Say whether it happened, or pass the address.')
+      if (typeof input.happened === 'boolean') {
+        const { error } = await setShootOutcome(db, s('event_id'), input.happened ? 'happened' : 'missed')
+        if (error) return fail(error)
+      }
+      if (!s('address')) return ok()
+      const { error, warning } = await setShootLocation(db, s('event_id'), { text: s('address') })
+      return error ? fail(error) : ok(warning ? { warning } : {})
     }
 
     case 'shot_list': {

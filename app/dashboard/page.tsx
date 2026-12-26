@@ -14,6 +14,7 @@ import TuiThread from '@/components/TuiThread'
 import { getTuiThread } from '@/lib/tui/thread'
 import WeekSection from './WeekSection'
 import SuggestedAction from './SuggestedAction'
+import ShootCheckRow from './ShootCheckRow'
 
 export const dynamic = 'force-dynamic'
 // The mail sync below runs in after(), which counts against this.
@@ -200,6 +201,7 @@ function EventRow({ event, today }: { event: WeekEvent; today: boolean }) {
 }
 
 function AttentionRow({ item }: { item: AttentionItem }) {
+  if (item.shoot) return <ShootCheckRow shoot={item.shoot} meta={item.meta} />
   return (
     <div className="attention-row">
       <span className={`attention-dot attention-${item.severity}`} aria-hidden="true" />

@@ -183,3 +183,39 @@ export function describeAction(a: EmailAction): string {
       return a.due_date ? `${a.title} · by ${whenLabel(a.due_date)}` : a.title
   }
 }
+
+/** What a client email's row should show today.
+ *
+ *  'resolved' drops the row: the thing it asked for is in the CRM, so it is
+ *  news only for the rest of the day the button was used, while Undo is still
+ *  handy. 'plain' is the ordinary row (snooze, done, Open client), for when
+ *  the button is no use any more but the client may still be owed a reply. */
+export function emailRowState(e: {
+  kind: string
+  action: EmailAction | null
+  /** NZ day the button was used, or null. */
+  doneDay: string | null
+  todayISO: string
+  /** This client's calendar events. */
+  events: { date: string; start_time: string | null }[]
+}): 'suggest' | 'plain' | 'resolved' {
+  const { action: a, doneDay, todayISO } = e
+  if (!a) return 'plain'
+  // A question or feedback is not answered by a calendar entry.
+  const wantsReply = ['question', 'feedback', 'payment'].includes(e.kind)
+
+  if (doneDay) {
+    if (doneDay >= todayISO) return 'suggest'
+    if (wantsReply) return 'plain'
+    // They asked to move it: they still need telling, until the day has been.
+    if (a.type === 'move_event' && a.date >= todayISO) return 'plain'
+    return 'resolved'
+  }
+
+  const day = a.type === 'add_todo' ? a.due_date : a.date
+  // Put on the calendar some other way, so there is nothing left to add.
+  if (a.type === 'add_event' && e.events.some((ev) => ev.date === a.date && (!a.start_time || !ev.start_time || ev.start_time.slice(0, 5) === a.start_time))) {
+    return wantsReply ? 'plain' : 'resolved'
+  }
+  return day && day < todayISO ? 'plain' : 'suggest'
+}

@@ -14,6 +14,8 @@ export const WEEK_KINDS: Record<string, string> = {
   handover_due: 'Campaign handovers due',
   content_backlog: 'Retainer videos owed',
   shoot_pack: 'Shoot pack the evening before a shoot',
+  shoot_check: 'Asking whether a shoot happened',
+  shoot_location: 'Asking where a shoot was',
   wedding_enquiry: 'Wedding enquiries with a drafted reply',
   instagram_post: 'Instagram post due or missed',
   month_setup: 'Monthly content jobs that were made',

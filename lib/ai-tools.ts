@@ -20,6 +20,7 @@ import { normalizeBrand, resolveBrand, brandIdentity } from '@/lib/brand'
 import { travelQuote, HOME_ADDRESS } from '@/lib/travel'
 import { toInvoicePreview } from '@/lib/tui/invoice-preview'
 import { nzDay, addDays } from '@/lib/format'
+import { eventDay } from '@/lib/shoot-pack'
 import { getAttention } from '@/lib/attention'
 import { CRM_TOOLS, CRM_MUTATING, CRM_CONFIRM, describeCrmTool, runCrmTool } from '@/lib/tui/crm-tools'
 import { updateJob as updateJobRecord } from '@/lib/crm/jobs'
@@ -576,7 +577,7 @@ export const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'log_shoot',
-    description: 'Record that a shoot has happened. Use this whenever Arlo says he filmed, shot, or was out with a client ("did a shoot for Bainbridge today", "filmed Framers this morning", "shot the Johnson stuff on Tuesday"). Matches the client by name, dates it today unless told otherwise, links it to that month\'s job when one exists, and returns the client\'s running month tally so you can tell him where that leaves him. Do not use create_event for a shoot that has already happened.',
+    description: 'Record that a shoot has happened. Use this whenever Arlo says he filmed, shot, or was out with a client ("did a shoot for Bainbridge today", "filmed Framers this morning", "shot the Johnson stuff on Tuesday"). Matches the client by name, dates it today unless told otherwise, links it to that month\'s job when one exists, and returns the client\'s running month tally so you can tell him where that leaves him. A shoot already on the calendar for that client and day is marked as done rather than added twice. Do not use create_event for a shoot that has already happened.',
     input_schema: {
       type: 'object' as const,
       properties: {
@@ -1330,7 +1331,7 @@ export const TOOLS: Anthropic.Tool[] = [
   // list's rows nor put one away.
   {
     name: 'get_your_week',
-    description: 'The rows in Your week on the dashboard, exactly as Arlo sees them, each with the key hide_week_item needs. Use this when he mentions something "on the dashboard", "on notis", "in Your week", or asks why a row is still there. Rows are worked out from CRM data, so the real fix is usually changing that data (waive_retainer_month, update_job_status, toggle_task); hiding is for when nothing needs to change.',
+    description: 'The rows in Your week on the dashboard, exactly as Arlo sees them, each with the key hide_week_item needs. Use this when he mentions something "on the dashboard", "on notis", "in Your week", or asks why a row is still there. Rows are worked out from CRM data, so the real fix is usually changing that data (waive_retainer_month, update_job_status, toggle_task, confirm_shoot); hiding is for when nothing needs to change.',
     input_schema: { type: 'object' as const, properties: {}, required: [] },
   },
   {
@@ -1890,7 +1891,18 @@ export async function executeTool(
           return `${parsed.year}-${String(parsed.monthIdx + 1).padStart(2, '0')}` === monthKeyForShoot
         }) ?? null
 
-      const { data: event, error: eventError } = await supabase.from('events').insert({
+      // Already booked for that day: this is that shoot, so confirm it rather
+      // than put a second one beside it.
+      const { data: nearby } = await supabase.from('events').select('id, title, date, notes')
+        .eq('client_id', client.id).eq('event_type', 'shoot')
+        .gte('date', `${addDays(shootDate, -1)}T00:00:00Z`).lte('date', `${addDays(shootDate, 1)}T23:59:59Z`)
+      const booked = ((nearby ?? []) as { id: string; title: string; date: string; notes: string | null }[]).find((e) => eventDay(e.date) === shootDate)
+      const over = shootDate <= todayNZ ? { shoot_outcome: 'happened', shoot_outcome_at: new Date().toISOString() } : {}
+
+      const { data: event, error: eventError } = booked
+        ? await supabase.from('events').update({ ...over, notes: booked.notes || (input.notes as string) || null }).eq('id', booked.id).select('id, title, date').single()
+        : await supabase.from('events').insert({
+        ...over,
         client_id: client.id,
         job_id: monthJob?.id ?? null,
         title: monthJob ? `${client.name} — ${monthJob.name}` : `${client.name} — shoot`,
@@ -1916,7 +1928,7 @@ export async function executeTool(
 
       return JSON.stringify({
         success: true,
-        logged: { client: client.name, date: shootDate, linked_job: monthJob?.name ?? null, event_id: event.id },
+        logged: { client: client.name, date: shootDate, linked_job: monthJob?.name ?? null, event_id: event.id, already_on_calendar: !!booked },
         month_now: month
           ? {
               month: month.label,
@@ -2889,11 +2901,10 @@ export async function executeTool(
     }
 
     case 'get_your_week': {
-      const nzNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Pacific/Auckland' }))
-      const att = await getAttention(supabase, nzNow)
+      const att = await getAttention(supabase)
       return JSON.stringify({
         bookings: att.weekEvents.map((e) => ({ title: e.title, date: e.date, start: e.startTime })),
-        rows: att.items.map((i) => ({ key: i.key, kind: i.kind, text: i.sentence, meta: i.meta ?? null, email_id: i.doneEmailId ?? null, task_id: i.doneTaskId ?? null })),
+        rows: att.items.map((i) => ({ key: i.key, kind: i.kind, text: i.sentence, meta: i.meta ?? null, email_id: i.doneEmailId ?? null, task_id: i.doneTaskId ?? null, ...(i.shoot ? { event_id: i.shoot.eventId } : {}) })),
       })
     }
 

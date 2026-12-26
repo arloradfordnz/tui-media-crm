@@ -71,6 +71,8 @@ export async function loadPortalData(client: PortalClient) {
       .select('date, start_time, job_id')
       .eq('client_id', client.id)
       .eq('event_type', 'shoot')
+      // Not one that was called off.
+      .or('shoot_outcome.is.null,shoot_outcome.eq.happened')
       .gte('date', monthStart)
       .order('date', { ascending: true })
       .limit(20),

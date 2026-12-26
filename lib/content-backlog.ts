@@ -193,7 +193,7 @@ export async function getContentBacklog(
   // retainer month job holds one shoot_date, so a month with two shoots in it
   // could never be represented through the job. Logging the shoot directly
   // against the client is the only way the second one exists at all.
-  const SHOOT_EMBED = 'events(client_id, date)'
+  const SHOOT_EMBED = 'events(client_id, date, shoot_outcome)'
   // Months agreed to skip. Rides in the same round trip.
   const WAIVER_EMBED = 'retainer_waivers(month, reason)'
 
@@ -241,7 +241,7 @@ export async function getContentBacklog(
 
   type NestedClient = RawClient & {
     jobs?: RawJob[]
-    events?: { client_id: string | null; date: string }[]
+    events?: { client_id: string | null; date: string; shoot_outcome: string | null }[]
     retainer_waivers?: { month: string; reason: string | null }[]
   }
   const nested = (rows.data ?? []) as NestedClient[]
@@ -266,7 +266,7 @@ export async function getContentBacklog(
     for (const j of c.jobs ?? []) jobs.push(j)
     if (!shootsAvailable) continue
     for (const row of c.events ?? []) {
-      if (!row.client_id || !row.date) continue
+      if (!row.client_id || !row.date || row.shoot_outcome === 'missed') continue
       // NZ local month, matching how every other date in this file is read.
       const key = new Date(row.date).toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' }).slice(0, 7)
       const forClient = shootsByClientMonth.get(row.client_id) ?? new Map<string, number>()

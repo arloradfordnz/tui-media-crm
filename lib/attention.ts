@@ -14,7 +14,9 @@ import { MONTH_SETUP_KEY, type MonthSetupReport } from './month-setup'
 import { longDate, replyMailto } from './wedding-enquiry'
 import { eventDay } from './shoot-pack'
 import { postsByWeek, slotsForWeek, weekStart, POSTS_PER_WEEK } from './instagram-slots'
-import { actionHref, describeAction, doneLabel, type EmailAction } from './email-actions'
+import { actionHref, describeAction, doneLabel, emailRowState, whenLabel, type EmailAction } from './email-actions'
+import { addDays, nzDay } from './format'
+import { SHOOT_CHECK_DAYS, shootIsOver, shootsToCheck, type ShootCheck, type ShootRow } from './shoot-check'
 import { SETTING_WEEK_HIDDEN_KINDS, parseHiddenKinds } from './crm/setting-keys'
 
 export type Severity = 'urgent' | 'due' | 'watch'
@@ -38,6 +40,8 @@ export type AttentionItem = {
   /** One thing the CRM can do about it in a tap, suggested from a client
    *  email (lib/email-actions.ts). `done` once it has been used. */
   suggestion?: { emailId: string; label: string; detail: string; doneLabel: string; href: string; done: boolean }
+  /** A shoot that should be over: did it happen, and where was it. */
+  shoot?: ShootCheck
   /** id plus a version of the thing it is about. Done and Snooze are stored
    *  against this, so a Done holds only until that thing changes. See
    *  supabase/migrations/20261110_0002_attention_dismissals.sql. */
@@ -92,8 +96,8 @@ function daysAgo(iso: string | null, todayISO: string): number {
  * Build the attention model.
  *
  * `now` is injectable so the caller owns the timezone reference — "is this
- * overdue?" is a question about the local date, not UTC. Every caller passes
- * NZ wall-clock, matching lib/content-backlog.ts.
+ * overdue?" is a question about the local date, not UTC. Pass the real instant:
+ * it is turned into NZ time here, so an already shifted one lands a day ahead.
  */
 export async function getAttention(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,8 +112,12 @@ export async function getAttention(
     month: 'long',
   })
 
-  const dayStart = new Date(nzNow.getFullYear(), nzNow.getMonth(), nzNow.getDate()).toISOString()
-  const weekEnd = new Date(nzNow.getFullYear(), nzNow.getMonth(), nzNow.getDate() + 7).toISOString()
+  const nowMinutes = nzNow.getHours() * 60 + nzNow.getMinutes()
+  // Fetched a day wide on both sides and cut to NZ days below. An event saved
+  // with its real time sits on the UTC day before when it is a morning one, so
+  // cutting in the query lost a 9:30am shoot from its own day.
+  const eventsFrom = `${addDays(todayISO, -SHOOT_CHECK_DAYS - 1)}T00:00:00Z`
+  const eventsTo = `${addDays(todayISO, 90)}T23:59:59Z`
   const stale7d = new Date(now.getTime() - 7 * 86400000).toISOString()
   const staleLead5d = new Date(now.getTime() - 5 * 86400000).toISOString()
   const shootWindow5d = new Date(now.getTime() + 5 * 86400000).toISOString().slice(0, 10)
@@ -119,7 +127,7 @@ export async function getAttention(
   const deadlineCutoff = new Date(now.getTime() - 14 * 86400000).toISOString().slice(0, 10)
 
   const [
-    weekEventsRes,
+    eventsRes,
     overdueTasksRes,
     stalledJobsRes,
     overdueDeadlinesRes,
@@ -138,9 +146,9 @@ export async function getAttention(
   ] = await Promise.all([
     supabase
       .from('events')
-      .select('id, title, event_type, date, start_time, end_time, job_id, jobs(id, name)')
-      .gte('date', dayStart)
-      .lt('date', weekEnd)
+      .select('id, title, event_type, date, start_time, end_time, notes, client_id, job_id, shoot_outcome, location, clients(name), jobs(id, name, status, shoot_date, shoot_location, job_locations(shoot_date))')
+      .gte('date', eventsFrom)
+      .lte('date', eventsTo)
       .order('date', { ascending: true })
       .order('start_time', { ascending: true }),
     supabase
@@ -153,7 +161,7 @@ export async function getAttention(
       .limit(20),
     supabase
       .from('jobs')
-      .select('id, name, status, updated_at, clients(name)')
+      .select('id, name, status, updated_at, clients(name), deliverables(delivery_files(created_at))')
       .in('status', ['editing', 'review'])
       .lt('updated_at', stale7d)
       .gte('updated_at', shelfLife)
@@ -171,7 +179,7 @@ export async function getAttention(
       .from('jobs')
       .select('id, name, shoot_date, status, clients(name)')
       .not('shoot_date', 'is', null)
-      .gte('shoot_date', todayISO)
+      .gte('shoot_date', addDays(todayISO, -1))
       .lte('shoot_date', shootWindow5d)
       .in('status', ['enquiry', 'booked'])
       .order('shoot_date')
@@ -275,6 +283,14 @@ export async function getAttention(
     supabase.from('app_settings').select('value').eq('key', SETTING_WEEK_HIDDEN_KINDS).maybeSingle(),
   ])
 
+  const events = (eventsRes?.data ?? []) as ShootRow[]
+  const weekEnd = addDays(todayISO, 7)
+  // A shoot that was called off is not booked any more.
+  const week = events.filter((e) => {
+    const day = eventDay(e.date)
+    return day >= todayISO && day < weekEnd && e.shoot_outcome !== 'missed'
+  })
+
   const items: AttentionItem[] = []
 
   // ── Client revision requests waiting on a response ──────────
@@ -321,6 +337,14 @@ export async function getAttention(
   }[]) {
     const waiting = daysAgo(e.received_at, todayISO)
     const a = e.suggested_action
+    const state = emailRowState({
+      kind: e.kind,
+      action: a,
+      doneDay: e.action_done_at ? nzDay(new Date(e.action_done_at)) : null,
+      todayISO,
+      events: events.filter((ev) => ev.client_id === e.client_id).map((ev) => ({ date: eventDay(ev.date), start_time: ev.start_time })),
+    })
+    if (state === 'resolved') continue
     items.push({
       id: `email:${e.id}`,
       key: `email:${e.id}`,
@@ -330,7 +354,7 @@ export async function getAttention(
       action: { label: 'Open client', href: `/dashboard/clients/${e.client_id}` },
       meta: waiting <= 0 ? 'emailed today' : `emailed ${plural(waiting, 'day')} ago`,
       doneEmailId: e.id,
-      ...(a ? { suggestion: { emailId: e.id, label: a.label, detail: describeAction(a), doneLabel: doneLabel(a), href: actionHref(a), done: !!e.action_done_at } } : {}),
+      ...(a && state === 'suggest' ? { suggestion: { emailId: e.id, label: a.label, detail: describeAction(a), doneLabel: doneLabel(a), href: actionHref(a), done: !!e.action_done_at } } : {}),
     })
   }
 
@@ -371,7 +395,8 @@ export async function getAttention(
   for (const j of (shootsNeedingPrepRes?.data ?? []) as {
     id: string; name: string; shoot_date: string; status: string; clients: { name: string } | null
   }[]) {
-    const days = -daysAgo(j.shoot_date, todayISO)
+    const days = -daysAgo(eventDay(j.shoot_date), todayISO)
+    if (days < 0) continue
     items.push({
       id: `prep:${j.id}`,
       key: `prep:${j.id}@${j.shoot_date}@${j.status}`,
@@ -429,8 +454,8 @@ export async function getAttention(
   {
     const tomorrowISO = new Date(Date.parse(`${todayISO}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
     const evening = nzNow.getHours() >= 15
-    for (const e of (weekEventsRes?.data ?? []) as { id: string; title: string; event_type: string; date: string; start_time: string | null }[]) {
-      if (e.event_type !== 'shoot') continue
+    for (const e of week) {
+      if (e.event_type !== 'shoot' || shootIsOver(e, todayISO, nowMinutes)) continue
       const day = eventDay(e.date)
       const isToday = day === todayISO
       if (!isToday && !(day === tomorrowISO && evening)) continue
@@ -444,6 +469,25 @@ export async function getAttention(
         meta: e.start_time ? e.start_time.slice(0, 5) : undefined,
       })
     }
+  }
+
+  // ── Shoots that should be over ──────────────────────────────
+  // Did it happen, then where was it, each only when the CRM can't already
+  // tell (lib/shoot-check.ts).
+  for (const s of shootsToCheck(events, todayISO, nowMinutes)) {
+    const name = s.clientName ? `the ${s.clientName} shoot` : `“${s.title}”`
+    items.push({
+      id: `shoot-${s.ask}:${s.eventId}`,
+      key: `shoot-${s.ask}:${s.eventId}@${s.day}`,
+      kind: s.ask === 'outcome' ? 'shoot_check' : 'shoot_location',
+      severity: 'due',
+      sentence: s.ask === 'outcome' ? `Did ${name} happen?` : `Where was ${name}?`,
+      action: s.jobId
+        ? { label: 'Open job', href: `/dashboard/jobs/${s.jobId}` }
+        : { label: 'Shoot pack', href: `/dashboard/shoots/${s.eventId}` },
+      meta: [whenLabel(s.day, s.startTime, s.endTime), s.jobName].filter(Boolean).join(' · '),
+      shoot: s,
+    })
   }
 
   // ── New wedding enquiries ───────────────────────────────────
@@ -542,13 +586,17 @@ export async function getAttention(
   // ── Jobs sitting still ──────────────────────────────────────
   for (const j of (stalledJobsRes?.data ?? []) as {
     id: string; name: string; status: string; updated_at: string; clients: { name: string } | null
+    deliverables: { delivery_files: { created_at: string }[] | null }[] | null
   }[]) {
+    // An upload is work on the job, though it does not touch the job's own row.
+    const uploads = (j.deliverables ?? []).flatMap((d) => (d.delivery_files ?? []).map((f) => f.created_at))
+    if (uploads.some((at) => Date.parse(at) >= Date.parse(stale7d))) continue
     items.push({
       id: `stalled:${j.id}`,
       key: `stalled:${j.id}@${j.updated_at}`,
       kind: 'stalled_job',
       severity: 'due',
-      sentence: `${j.name} has sat in ${j.status} untouched`,
+      sentence: `${j.clients?.name ? `${j.clients.name}: ` : ''}${j.name} has sat in ${j.status} untouched`,
       action: { label: 'Open job', href: `/dashboard/jobs/${j.id}` },
       meta: `${plural(daysAgo(j.updated_at, todayISO), 'day')}`,
     })
@@ -597,18 +645,14 @@ export async function getAttention(
   const visible = items.filter((i) => !putAway.has(i.key) && !hiddenKinds.has(i.kind))
   visible.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 
-  const weekEvents = ((weekEventsRes?.data ?? []) as {
-    id: string; title: string; event_type: string; date: string
-    start_time: string | null; end_time: string | null
-    jobs: { id: string; name: string } | null
-  }[]).map((e) => ({
+  const weekEvents = week.map((e) => ({
     id: e.id,
     title: e.title,
     eventType: e.event_type,
-    date: e.date.slice(0, 10),
+    date: eventDay(e.date),
     startTime: e.start_time,
     endTime: e.end_time,
-    job: e.jobs ?? null,
+    job: e.jobs ? { id: e.jobs.id, name: e.jobs.name } : null,
   }))
 
   return {

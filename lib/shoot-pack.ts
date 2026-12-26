@@ -54,7 +54,7 @@ export async function getShootPack(db: Db, eventId: string): Promise<ShootPack |
   const embed = `job_id, client_id, jobs(id, name, job_type, notes, shoot_location, client_id,
     deliverables(title, description), job_tasks(title, phase, completed, sort_order))`
   let res = await db.from('events')
-    .select(`id, title, date, start_time, end_time, notes, shot_list, shot_list_at, ${embed}`)
+    .select(`id, title, date, start_time, end_time, notes, location, shot_list, shot_list_at, ${embed}`)
     .eq('id', eventId).maybeSingle()
   // Before the shoot_pack migration has run there is no shot_list column, and
   // asking for it fails the whole query. Ask again without it.
@@ -88,7 +88,7 @@ export async function getShootPack(db: Db, eventId: string): Promise<ShootPack |
   // Where to go: the job's location, else an address-looking event note, else
   // the client's own location.
   const noteLooksLikeAddress = ev.notes && /\d+\s+\w+.*(road|rd|street|st|ave|avenue|drive|dr|lane|ln|place|pl|way|crescent|cres|terrace|tce|highway|hwy)\b/i.test(ev.notes)
-  const address = job?.shoot_location || (noteLooksLikeAddress ? ev.notes : null) || c?.location || null
+  const address = job?.shoot_location || ev.location || (noteLooksLikeAddress ? ev.notes : null) || c?.location || null
 
   return {
     eventId: ev.id,

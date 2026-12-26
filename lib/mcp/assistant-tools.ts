@@ -22,7 +22,7 @@ const READ = [
 const WRITE = [
   'create_todo', 'complete_todo', 'create_document', 'prepare_contract', 'create_contract', 'update_contract',
   'prepare_proposal', 'create_proposal', 'update_proposal', 'create_deliverable', 'add_subscription', 'update_subscription',
-  'toggle_task', 'log_shoot', 'waive_retainer_month', 'unwaive_retainer_month',
+  'toggle_task', 'log_shoot', 'confirm_shoot', 'waive_retainer_month', 'unwaive_retainer_month',
   'create_xero_invoice', 'approve_xero_invoice', 'crm_write',
 ]
 // The assistant's confirm-before-send button does not exist in a connector, so

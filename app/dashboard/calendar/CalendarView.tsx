@@ -33,6 +33,8 @@ type EventData = {
   startTime: string | null
   endTime: string | null
   notes: string | null
+  /** A shoot Arlo said did not go ahead. */
+  missed?: boolean
   job: { id: string; name: string } | null
   client: { id: string; name: string } | null
 }
@@ -78,6 +80,7 @@ function LinkChips({ event }: { event: EventData }) {
   if (!event.client && !event.job && !shoot) return null
   return (
     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+      {event.missed && <span className="badge badge-muted">Didn&apos;t happen</span>}
       {shoot && <Link href={`/dashboard/shoots/${event.id}`} className="badge badge-warning">Shoot pack</Link>}
       {event.client && <Link href={`/dashboard/clients/${event.client.id}`} className="badge badge-accent">{event.client.name}</Link>}
       {event.job && <Link href={`/dashboard/jobs/${event.job.id}`} className="badge badge-muted">{event.job.name}</Link>}

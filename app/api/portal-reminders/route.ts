@@ -1,4 +1,5 @@
 import { isClientVisible } from '@/lib/delivery-visibility'
+import { isVideoMime } from '@/lib/media-kind'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { sendDeliveryReminderEmail, sendProposalFollowUpEmail, sendContractFollowUpEmail, sendShootPlanningReminderEmail } from '@/lib/email'
@@ -10,7 +11,7 @@ import { APP_URL } from '@/lib/app-config'
 //
 //   proposals  sent, not accepted or declined
 //   contracts  emailed, not signed
-//   videos     delivered to the portal, not approved
+//   videos     delivered to the portal, not approved (videos only, not photos)
 //   shoots     retainer clients with no shoot planned this month (see below)
 //
 // The first follow-up goes two days after it was sent, then at most every three
@@ -36,6 +37,11 @@ import { APP_URL } from '@/lib/app-config'
 //     and nothing automated goes to a lead with no job, a client marked test
 //     or junk (clients.is_test), or one of our own addresses.
 //
+//   - Photos counted as a video waiting. Bays Joinery had approved all three of
+//     their videos and still got "you had a look at your video", because five
+//     headshot raws were on the same job. Photos are now left out, a job Arlo
+//     has closed is left alone, and the email names the videos it means.
+//
 // ?dry=1 runs every query and returns sent/skipped as they would be, without
 // sending anything or stamping last_reminded_at / last_shoot_reminded_at.
 
@@ -51,6 +57,9 @@ const SHOOT_COOLDOWN_DAYS = 7
 const SHOOT_LOOKAHEAD_DAYS = 21
 // Files on one deliverable uploaded together (a set of photos, say) are one
 // delivery: same version label, within this long of the newest upload.
+// Arlo has called these finished, so an unapproved file on one is not waiting
+// on anybody. Not 'approved': one approved video sets that for the whole job.
+const CLOSED_JOBS = new Set(['delivered', 'handed_over', 'cancelled'])
 const BATCH_WINDOW_MS = 2 * 3600000
 // Enquiries sent to test the form from these are never real clients.
 const OWN_ADDRESSES = ['hello@tuimedia.nz', 'accounts@tuimedia.nz', 'hello@arloradford.nz', 'arloradford.nz@gmail.com']
@@ -113,7 +122,7 @@ export async function GET(req: NextRequest) {
       .gt('sent_at', giveUpCutoff),
     supabase
       .from('delivery_files')
-      .select(`id, deliverable_id, original_name, created_at, viewed_at, last_reminded_at, deliverables(title, job_id, jobs(name, clients(${CLIENT_COLS})))`)
+      .select(`id, deliverable_id, original_name, mime_type, created_at, viewed_at, last_reminded_at, deliverables(title, job_id, jobs(name, status, clients(${CLIENT_COLS})))`)
       .in('delivery_status', ['sent', 'viewed'])
       // Raw files are handed over, not signed off, so nothing to chase.
       .neq('version_label', 'raw_files')
@@ -162,8 +171,8 @@ export async function GET(req: NextRequest) {
 
   // ── Videos ─────────────────────────────────────────────────
   // One email per job, however many files are waiting on it.
-  type VideoFile = { id: string; deliverable_id: string; viewed_at: string | null; last_reminded_at: string | null; deliverables: { title: string; job_id: string; jobs: { name: string; clients: Client | null } | null } | null }
-  const videoFiles = (videos.data ?? []) as unknown as VideoFile[]
+  type VideoFile = { id: string; deliverable_id: string; original_name: string | null; mime_type: string | null; viewed_at: string | null; last_reminded_at: string | null; deliverables: { title: string; job_id: string; jobs: { name: string; status: string | null; clients: Client | null } | null } | null }
+  const videoFiles = ((videos.data ?? []) as unknown as VideoFile[]).filter((f) => isVideoMime(f.mime_type, f.original_name))
   const videoJobIds = [...new Set(videoFiles.map((f) => f.deliverables?.job_id).filter((id): id is string => !!id))]
 
   // Everything else on those jobs, in one more round trip: every live upload
@@ -175,7 +184,7 @@ export async function GET(req: NextRequest) {
     ? await Promise.all([
         supabase
           .from('deliverables')
-          .select('id, job_id, delivery_files(id, version_label, created_at, delivery_status)')
+          .select('id, job_id, delivery_files(id, original_name, mime_type, version_label, created_at, delivery_status)')
           .in('job_id', videoJobIds)
           .is('delivery_files.archived_at', null),
         supabase
@@ -194,9 +203,10 @@ export async function GET(req: NextRequest) {
   // that upload. Anything older on the same deliverable is superseded.
   const newestAt = new Map<string, string>()
   const latestIds = new Set<string>()
-  for (const d of (deliverablesRes?.data ?? []) as unknown as { id: string; delivery_files: { id: string; version_label: string | null; created_at: string; delivery_status: string | null }[] | null }[]) {
-    // A draft the client can't see doesn't supersede the cut they can.
-    const files = (d.delivery_files ?? []).filter((f) => isClientVisible(f.delivery_status))
+  for (const d of (deliverablesRes?.data ?? []) as unknown as { id: string; delivery_files: { id: string; original_name: string | null; mime_type: string | null; version_label: string | null; created_at: string; delivery_status: string | null }[] | null }[]) {
+    // A draft the client can't see doesn't supersede the cut they can, and nor
+    // does a photo put on the same deliverable.
+    const files = (d.delivery_files ?? []).filter((f) => isClientVisible(f.delivery_status) && isVideoMime(f.mime_type, f.original_name))
     if (!files.length) continue
     const newest = files.reduce((a, b) => (b.created_at > a.created_at ? b : a))
     newestAt.set(d.id, newest.created_at)
@@ -217,7 +227,7 @@ export async function GET(req: NextRequest) {
     revisionHold.set(r.job_id, `revision with Arlo (${r.deliverables?.title ?? 'no deliverable'}${r.round ? `, round ${r.round}` : ''})`)
   }
 
-  const videosByJob = new Map<string, { ids: string[]; jobName: string; client: Client | null; viewedAt: string | null; reminded: string | null }>()
+  const videosByJob = new Map<string, { ids: string[]; titles: string[]; status: string | null; jobName: string; client: Client | null; viewedAt: string | null; reminded: string | null }>()
   const superseded = new Set<string>()
   for (const f of videoLookupFailed ? [] : videoFiles) {
     const jobId = f.deliverables?.job_id
@@ -229,8 +239,10 @@ export async function GET(req: NextRequest) {
       if (!superseded.has(key)) { superseded.add(key); skipped.push({ kind: 'video', what: key, reason: 'superseded cut' }) }
       continue
     }
-    const entry = videosByJob.get(jobId) ?? { ids: [], jobName, client: f.deliverables?.jobs?.clients ?? null, viewedAt: null, reminded: null }
+    const entry = videosByJob.get(jobId) ?? { ids: [], titles: [], status: f.deliverables?.jobs?.status ?? null, jobName, client: f.deliverables?.jobs?.clients ?? null, viewedAt: null, reminded: null }
     entry.ids.push(f.id)
+    const title = f.deliverables?.title
+    if (title && !entry.titles.includes(title)) entry.titles.push(title)
     if (f.viewed_at && (!entry.viewedAt || f.viewed_at < entry.viewedAt)) entry.viewedAt = f.viewed_at
     if (f.last_reminded_at && (!entry.reminded || f.last_reminded_at > entry.reminded)) entry.reminded = f.last_reminded_at
     videosByJob.set(jobId, entry)
@@ -241,16 +253,17 @@ export async function GET(req: NextRequest) {
   }
   for (const [jobId, v] of videosByJob) {
     const client = v.client
+    if (CLOSED_JOBS.has(v.status ?? '')) { skipped.push({ kind: 'video', what: v.jobName, reason: `job is ${v.status}` }); continue }
     if (!client?.email || !client.portal_token) { skipped.push({ kind: 'video', what: v.jobName, reason: 'no client email or portal link' }); continue }
     const blocked = blockedReason(client, true)
     if (blocked) { skipped.push({ kind: 'video', what: v.jobName, reason: blocked }); continue }
     if (!due(v.reminded)) { skipped.push({ kind: 'video', what: v.jobName, reason: 'followed up recently' }); continue }
     const daysSinceViewed = v.viewedAt ? Math.max(1, Math.floor((now - new Date(v.viewedAt).getTime()) / 86400000)) : null
     if (!dry) {
-      if (!(await sendDeliveryReminderEmail(client.email, greet(client), v.jobName, `${APP_URL}/portal/client/${client.portal_token}`, daysSinceViewed, client.id, jobId))) { errors.push(`video "${v.jobName}": email failed`); continue }
+      if (!(await sendDeliveryReminderEmail(client.email, greet(client), v.jobName, v.titles, `${APP_URL}/portal/client/${client.portal_token}`, daysSinceViewed, client.id, jobId))) { errors.push(`video "${v.jobName}": email failed`); continue }
       await supabase.from('delivery_files').update({ last_reminded_at: stamp }).in('id', v.ids)
     }
-    sent.push({ kind: 'video', what: v.jobName, to: client.email, ...(daysSinceViewed ? { viewedDaysAgo: daysSinceViewed } : {}) })
+    sent.push({ kind: 'video', what: `${v.jobName}: ${v.titles.join(', ')}`, to: client.email, ...(daysSinceViewed ? { viewedDaysAgo: daysSinceViewed } : {}) })
   }
 
   // ── Retainer shoot planning ────────────────────────────────
@@ -261,7 +274,7 @@ export async function GET(req: NextRequest) {
     const monthName = new Date(`${monthKey}-15T12:00:00Z`).toLocaleDateString('en-NZ', { month: 'long', timeZone: 'Pacific/Auckland' })
     const { data: retainers, error: retainerErr } = await supabase
       .from('clients')
-      .select(`${CLIENT_COLS}, shoots_per_month, retainer_paused_from, last_shoot_reminded_at, events(date)`)
+      .select(`${CLIENT_COLS}, shoots_per_month, retainer_paused_from, last_shoot_reminded_at, events(date, shoot_outcome)`)
       .eq('client_category', 'retainer')
       // Real retainers are 'active'. A website enquiry for monthly content is
       // saved as a 'retainer' lead, and a 'past' client has finished.
@@ -270,13 +283,13 @@ export async function GET(req: NextRequest) {
     if (retainerErr) errors.push(retainerErr.message)
 
     const lookahead = new Date(now + SHOOT_LOOKAHEAD_DAYS * 86400000).toISOString()
-    for (const c of (retainers ?? []) as unknown as (Client & { shoots_per_month: number | null; retainer_paused_from: string | null; last_shoot_reminded_at: string | null; events: { date: string }[] | null })[]) {
+    for (const c of (retainers ?? []) as unknown as (Client & { shoots_per_month: number | null; retainer_paused_from: string | null; last_shoot_reminded_at: string | null; events: { date: string; shoot_outcome: string | null }[] | null })[]) {
       const what = c.name
       if (c.retainer_paused_from && c.retainer_paused_from.slice(0, 7) <= monthKey) { skipped.push({ kind: 'shoot', what, reason: 'retainer paused' }); continue }
       if (!c.email) { skipped.push({ kind: 'shoot', what, reason: 'no client email' }); continue }
       const blocked = blockedReason(c, true)
       if (blocked) { skipped.push({ kind: 'shoot', what, reason: blocked }); continue }
-      const dates = (c.events ?? []).map((e) => e.date)
+      const dates = (c.events ?? []).filter((e) => e.shoot_outcome !== 'missed').map((e) => e.date)
       const thisMonth = dates.filter((d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' }).slice(0, 7) === monthKey).length
       if (thisMonth >= (c.shoots_per_month || 1)) { skipped.push({ kind: 'shoot', what, reason: 'shoot already booked this month' }); continue }
       if (dates.some((d) => d > stamp && d < lookahead)) { skipped.push({ kind: 'shoot', what, reason: 'shoot coming up' }); continue }

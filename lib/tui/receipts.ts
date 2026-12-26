@@ -168,6 +168,7 @@ const TOOL_VERBS: Record<string, string> = {
   get_settings: 'Reading settings',
   update_setting: 'Changing a setting',
   job_location: 'Updating shoot location',
+  confirm_shoot: 'Updating that shoot',
   shot_list: 'Updating shot list',
   add_revision: 'Logging revision',
   answer_revision: 'Answering revision',

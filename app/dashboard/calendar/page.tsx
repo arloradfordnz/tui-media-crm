@@ -22,7 +22,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const [{ data: events }, { data: jobs }, { data: clients }, posts] = await Promise.all([
     supabase
       .from('events')
-      .select('id, title, event_type, date, start_time, end_time, notes, job_id, client_id, jobs(id, name), clients(id, name)')
+      .select('id, title, event_type, date, start_time, end_time, notes, job_id, client_id, shoot_outcome, jobs(id, name), clients(id, name)')
       .gte('date', startDate)
       .lte('date', endDate)
       .order('start_time', { ascending: true }),
@@ -43,6 +43,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     endTime: e.end_time,
     notes: e.notes,
     jobId: e.job_id,
+    missed: e.shoot_outcome === 'missed',
     job: e.jobs as unknown as { id: string; name: string } | null,
     client: e.clients as unknown as { id: string; name: string } | null,
   }))
@@ -55,6 +56,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     endTime: null,
     notes: p.covered ? null : 'Tui Media Instagram. Tick it off on Today once it is up.',
     jobId: null,
+    missed: false,
     job: null,
     client: null,
   }))
